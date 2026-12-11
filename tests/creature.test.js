@@ -99,3 +99,13 @@ test('sameBody は名前の違いを無視する', () => {
   b.nodes[0].x += 5;
   assert.ok(!sameBody(a, b));
 });
+
+test('コアが一番低い位置にある体はエラー', () => {
+  const c = base(); // b1 は y=0 の水平な骨、b2 は y=0→100 で下に伸びる
+  assert.ok(validate(c).ok);
+  c.nodes[2].y = -100; // 足を上向きにすると、コアが一番下になる
+  const v = validate(c);
+  assert.ok(!v.ok);
+  assert.ok(v.badBones.has('b1'));
+  assert.match(messages(c), /置いた瞬間に地面に触れ/);
+});

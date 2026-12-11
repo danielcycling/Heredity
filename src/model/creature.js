@@ -233,6 +233,9 @@ export function validate(creature) {
   // コア
   if (!creature.core) add('コア（胴体）の骨が指定されていません');
   else if (!creature.bones.some((b) => b.id === creature.core)) add('コアに指定された骨が存在しません');
+  else if (coreStartsOnGround(creature)) {
+    add('コアが一番低い位置にあるため、置いた瞬間に地面に触れて評価が終わってしまいます。足になる骨をコアより下に伸ばしてください', { bones: [creature.core] });
+  }
 
   // 関節
   const bones = boneMap(creature);
@@ -253,4 +256,24 @@ export function sameBody(a, b) {
   if (!a || !b) return false;
   const key = (c) => JSON.stringify([c.nodes, c.bones, c.joints, c.core]);
   return key(a) === key(b);
+}
+
+/** 骨の一番低い点の y（px、下向きが正）。骨の太さも含める */
+export function boneBottom(bone, nodes) {
+  const a = nodes.get(bone.from);
+  const c = nodes.get(bone.to);
+  if (!a || !c) return -Infinity;
+  const len = Math.hypot(c.x - a.x, c.y - a.y) || 1;
+  const r = bone.width / 2;
+  return Math.max(a.y, c.y) + r * Math.abs((c.x - a.x) / len);
+}
+
+/** 置いたときにコアが地面に触れるか（コアの最下点が全体の最下点とほぼ同じ高さ） */
+export function coreStartsOnGround(creature, margin = 3) {
+  const nodes = nodeMap(creature);
+  const core = creature.bones.find((b) => b.id === creature.core);
+  if (!core || !nodes.has(core.from) || !nodes.has(core.to)) return false;
+  let lowest = -Infinity;
+  for (const b of creature.bones) lowest = Math.max(lowest, boneBottom(b, nodes));
+  return boneBottom(core, nodes) >= lowest - margin;
 }
