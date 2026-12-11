@@ -271,6 +271,13 @@ export class CreatureView {
           const m = place(f, f.glass ? gMat : fMat);
           m.castShadow = !f.glass;
         }
+        // 土俵
+        for (const r of built.arena.rings || []) {
+          const ring = new THREE.Mesh(geo(new THREE.RingGeometry(r.r - 0.03, r.r + 0.03, 96)), mk(COLORS3D.prop));
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.y = 0.003;
+          this.group.add(ring);
+        }
         // 旗（目標地点）
         const flagMat = mk(COLORS3D.prop);
         for (const mk2 of built.arena.markers || []) {
@@ -377,6 +384,10 @@ export class Player3D {
       color: i === 0 ? COLORS3D.core : COLORS3D.ghost,
       ghost: i > 0,
     }));
+    // 対決の相手（オレンジ）
+    for (const s of this.sims) {
+      if (s.built.opp) this.views.push(new CreatureView(this.stage.scene, s.built.opp, { color: COLORS3D.ghost }));
+    }
     this.acc = 0;
     this.holdFrames = 0;
     if (this.sims[0]) {
@@ -464,7 +475,7 @@ export class Player3D {
     this.label.innerHTML = main
       ? this.sims.map((s, i) => {
           const e = this.entries[i];
-          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
+          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? { win: '勝ち', lose: '負け', draw: '引き分け' }[s.tracker.duelResult] || '' : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
           const color = i === 0 ? '#338ced' : '#e76624';
           return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `　→ 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}</div>`;
         }).join('')

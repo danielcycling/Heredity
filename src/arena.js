@@ -13,6 +13,7 @@
 //   dropOnGround: props[0] が地面に触れたら試行終了（荷物運びで荷物を落とした）
 //   props の massRatio: 指定があれば、重さを「生き物の体重 × massRatio」にする（density より優先）
 //   target  : 「止まる」の目標地点の x。markers は描画用の旗 [{ x }]
+//   ring    : 対決の土俵の半径（中心 x=0）。rings は 3D の描画用
 //   flip    : 上下さかさまにして置く（起き上がり）。allowCoreTouch: コアが地面に着いても終わらない
 //   goal    : シュートのゴールの範囲 { x0, x1, y1, d }（x0〜x1、高さ y1 未満、|z| < d/2）
 
@@ -32,9 +33,10 @@ export function measure(points) {
     minZ = Math.min(minZ, p.z || 0);
     maxZ = Math.max(maxZ, p.z || 0);
   }
-  if (!Number.isFinite(minX)) return { front: 0, length: 0.5, height: 0.5, width: 0.3 };
+  if (!Number.isFinite(minX)) return { front: 0, back: 0, length: 0.5, height: 0.5, width: 0.3 };
   return {
     front: maxX,
+    back: minX,
     length: Math.max(0.1, maxX - minX),
     height: Math.max(0.1, maxY),
     width: Math.max(0.1, maxZ - minZ),
@@ -218,6 +220,11 @@ export function arenaFor(objective, size, dim = '2d') {
   }
   if (objective === 'rightup') {
     return { ...empty(), flip: true, allowCoreTouch: true };
+  }
+  if (objective === 'duel') {
+    // 土俵（半径 R の円、中心は x=0）。外に出るかコアが地面に着いたら負け
+    const ring = Math.max(1.5, 2 * L);
+    return { ...empty(), ring, allowCoreTouch: true, markers: dim === '2d' ? [{ x: -ring }, { x: ring }] : [], rings: [{ r: ring }] };
   }
   if (objective === 'kickup') {
     // 前方の地面に軽いボール。どれだけ高く上げられるか

@@ -22,17 +22,22 @@ const CREATURE_GROUP = -1; // 負のグループ同士は衝突しない（自�
  * strength: 筋力の倍率（最大トルクに掛ける）
  * objective: 進化の目標。物や地形を置く目標なら一緒に組み立てる
  */
-export function buildWorld(creature, strength = 1, objective = null, envKey = null) {
+export function buildWorld(creature, strength = 1, objective = null, envKey = null, opts = {}) {
   const env = envOf({ env: envKey });
-  const world = new World({ gravity: Vec2(0, PHYSICS.gravity * env.gravity) });
+  // opts.world / opts.ground があれば、その世界にもう 1 体置く（2 体で対決）
+  const world = opts.world || new World({ gravity: Vec2(0, PHYSICS.gravity * env.gravity) });
+  const group = opts.group ?? CREATURE_GROUP;
   // 起き上がり：上下さかさま（180° 回した姿）で置く
   if (objective === 'rightup') creature = { ...creature, nodes: creature.nodes.map((n) => ({ ...n, x: -n.x, y: -n.y })) };
 
-  const ground = world.createBody({ type: 'static' });
-  ground.createFixture({
-    shape: new Edge(Vec2(-1000, 0), Vec2(5000, 0)),
-    friction: PHYSICS.groundFriction,
-  });
+  let ground = opts.ground;
+  if (!ground) {
+    ground = world.createBody({ type: 'static' });
+    ground.createFixture({
+      shape: new Edge(Vec2(-1000, 0), Vec2(5000, 0)),
+      friction: PHYSICS.groundFriction,
+    });
+  }
 
   const nodes = nodeMap(creature);
   const offset = spawnOffset(creature);
@@ -43,6 +48,7 @@ export function buildWorld(creature, strength = 1, objective = null, envKey = nu
   if (coreBone) size.core = coreInfo(toWorld(nodes.get(coreBone.from)), toWorld(nodes.get(coreBone.to)), coreBone.width * SCALE);
   const arena = arenaFor(objective, size, '2d');
   if (arena && arena.base) offset.y += arena.base;
+  if (opts.place) offset.x += opts.place(size);
 
   const bodies = new Map();
   const bones = [];
@@ -62,7 +68,7 @@ export function buildWorld(creature, strength = 1, objective = null, envKey = nu
       shape: new Box(len / 2, halfW),
       density: b.density,
       friction: PHYSICS.friction,
-      filterGroupIndex: CREATURE_GROUP,
+      filterGroupIndex: group,
     });
     body.setUserData({ boneId: b.id });
     bodies.set(b.id, body);
@@ -101,6 +107,7 @@ export function buildWorld(creature, strength = 1, objective = null, envKey = nu
       joint,
       mid: ((j.lower + j.upper) / 2) * DEG,
       half: ((j.upper - j.lower) / 2) * DEG,
+      sign: opts.sign || 1, // 左右反転した体では振る向きを逆に（遺伝子が同じなら鏡写しの動き）
     });
   }
 
@@ -145,6 +152,33 @@ export function buildWorld(creature, strength = 1, objective = null, envKey = nu
     joints,
     motors: joints.filter((x) => x.def.motor),
   };
+}
+
+/**
+ * 2 体で対決：同じ体を左右反転して向かい合わせに置く。A（左、右向き）の build に opp（右、左向き）を付けて返す
+ */
+export function buildDuel(creature, strength = 1, envKey = null) {
+  let gap = 0;
+  const a = buildWorld(creature, strength, 'duel', envKey, {
+    group: -1,
+    place: (size) => {
+      gap = Math.max(0.05, 0.15 * size.length);
+      return -(size.front + gap);
+    },
+  });
+  const mirrored = {
+    ...creature,
+    nodes: creature.nodes.map((n) => ({ ...n, x: -n.x })),
+    joints: creature.joints.map((j) => ({ ...j, lower: -j.upper, upper: -j.lower })),
+  };
+  a.opp = buildWorld(mirrored, strength, null, envKey, {
+    world: a.world,
+    ground: a.ground,
+    group: -2,
+    sign: -1,
+    place: (size) => -size.back + gap,
+  });
+  return a;
 }
 
 /**

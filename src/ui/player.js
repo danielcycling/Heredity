@@ -102,7 +102,7 @@ export class Player {
       this.camera.y += (ty - this.camera.y) * 0.1;
     }
     const view = makeView(canvas, this.camera);
-    drawBackground(ctx, view, { originX: main ? main.startX : 0 });
+    drawBackground(ctx, view, { originX: main ? (main.duel ? 0 : main.startX) : 0 }); // 対決は土俵の中心が 0m
     if (!main) {
       ctx.fillStyle = COLORS.text;
       ctx.font = `${14 * view.dpr}px system-ui, sans-serif`;
@@ -112,6 +112,9 @@ export class Player {
     }
     drawArena(ctx, view, main.built);
     for (let i = this.sims.length - 1; i >= 1; i--) drawArena(ctx, view, this.sims[i].built, { statics: false, alpha: 0.4 });
+    for (const sim of this.sims) {
+      if (sim.built.opp) drawCreature(ctx, view, sim.built.opp, { coreColor: '#e76624' });
+    }
     for (let i = this.sims.length - 1; i >= 0; i--) {
       const e = this.entries[i];
       drawCreature(ctx, view, this.sims[i].built, {
@@ -127,7 +130,7 @@ export class Player {
     for (let i = 0; i < this.sims.length; i++) {
       const s = this.sims[i];
       const e = this.entries[i];
-      const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
+      const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? { win: '勝ち', lose: '負け', draw: '引き分け' }[s.tracker.duelResult] || '' : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
       ctx.fillStyle = e.color || COLORS.core;
       ctx.fillRect(8 * view.dpr, y + 3 * view.dpr, 10 * view.dpr, 10 * view.dpr);
       ctx.fillStyle = '#efefef';

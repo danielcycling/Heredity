@@ -74,7 +74,15 @@ export class ReplayScreen {
     const a = byGen(this.selA.value);
     if (a) entries.push({ creature: run.creature, genome: a.bestGenome, options: run.simOptions, label: `A: 第${a.generation}世代`, color: COLOR_A });
     const b = this.selB.value ? byGen(this.selB.value) : null;
-    if (b) entries.push({ creature: run.creature, genome: b.bestGenome, options: run.simOptions, label: `B: 第${b.generation}世代`, color: COLOR_B });
+    if (objectiveOf(run.simOptions) === 'duel') {
+      // 対決：A と B（なしなら A 自身）を戦わせる
+      if (a) {
+        entries[0].options = { ...run.simOptions, opponent: (b || a).bestGenome };
+        entries[0].label = `A: 第${a.generation}世代（青） vs ${b ? `B: 第${b.generation}世代` : '同じ個体'}（オレンジ）`;
+      }
+    } else if (b) {
+      entries.push({ creature: run.creature, genome: b.bestGenome, options: run.simOptions, label: `B: 第${b.generation}世代`, color: COLOR_B });
+    }
     this.player.speed = Number(this.speed.value);
     this.player.load(entries);
   }

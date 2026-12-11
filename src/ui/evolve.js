@@ -5,6 +5,7 @@ import { OBJECTIVES, GROUPS, objectiveOf, objectivesFor, unitOf } from '../objec
 import { goalDiagram } from './goalDiagram.js';
 import { ENVIRONMENTS, ENV_KEYS, envOf } from '../environments.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
+import { Rng } from '../rng.js';
 import { FitnessChart } from './chart.js';
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -19,6 +20,22 @@ const FIELDS = [
   { k: 'duration', label: '試行時間（秒）', min: 1, max: 60, step: 1, sim: true },
   { k: 'workers', label: 'Worker の数', min: 1, max: 64, step: 1, int: true, worker: true },
 ];
+
+/**
+ * 対決の相手を選ぶ（その世代の全個体が同じ相手と戦うので、適応度を比べられる）
+ * これまでの最強・前の世代の最強・今の集団からの抽選 で 4 体まで
+ */
+export function pickOpponents(ga, count = 4) {
+  const out = [];
+  const add = (g) => {
+    if (g && out.length < count && !out.some((o) => o.every((v, i) => v === g[i]))) out.push(g);
+  };
+  if (ga.bestEver) add(ga.bestEver.bestGenome);
+  if (ga.history.length) add(ga.history[ga.history.length - 1].bestGenome);
+  const rng = new Rng((ga.params.seed ^ (ga.generation * 2654435761)) >>> 0);
+  for (let tries = 0; out.length < count && tries < 50; tries++) add(ga.population[rng.int(ga.population.length)]);
+  return out;
+}
 
 export class EvolveScreen {
   /**
@@ -189,7 +206,10 @@ export class EvolveScreen {
     try {
       while (this.running) {
         const t0 = performance.now();
-        await run.ga.step((pop) => pool.evaluateAll(run.creature, pop, run.simOptions));
+        const options = objectiveOf(run.simOptions) === 'duel'
+          ? { ...run.simOptions, opponents: pickOpponents(run.ga) }
+          : run.simOptions;
+        await run.ga.step((pop) => pool.evaluateAll(run.creature, pop, options));
         this.lastGenMs = performance.now() - t0;
         if (this.app.getRun() !== run) break; // 途中でリセットされた
         if (run.ga.generation % 5 === 0) this.app.saveRun();

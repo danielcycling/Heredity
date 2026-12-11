@@ -18,6 +18,8 @@ const DEG = Math.PI / 180;
 // 衝突グループ（上位 16bit = 所属, 下位 16bit = ぶつかる相手）
 const GROUP_GROUND = (0x0001 << 16) | 0xffff;
 const GROUP_CREATURE = (0x0002 << 16) | 0x0001; // 地面とだけぶつかる（自己衝突なし）
+const GROUP_DUEL_A = (0x0002 << 16) | 0x0001 | 0x0004; // 対決：地面と相手とぶつかる
+const GROUP_DUEL_B = (0x0004 << 16) | 0x0001 | 0x0002;
 
 let ready = null;
 /** Rapier（WebAssembly）の初期化。使う前に一度 await する */
@@ -59,6 +61,29 @@ export function spawnOffset3d(creature) {
   return { x: sw ? -sx / sw : 0, y: -minY + P.spawnClearance, z: sw ? -sz / sw : 0 };
 }
 
+/**
+ * 2 体で対決：同じ体を上から見て 180° 回して向かい合わせに置く。A（-x 側、+x 向き）の build に opp を付けて返す
+ * 2 体は互いにぶつかるが、それぞれ自分とはぶつからない
+ */
+export function buildDuel3d(creature, strength = 1, envKey = null) {
+  let gap = 0;
+  const a = buildWorld3d(creature, strength, 'duel', envKey, {
+    groups: GROUP_DUEL_A,
+    place: (size) => {
+      gap = Math.max(0.05, 0.15 * size.length);
+      return -(size.front + gap);
+    },
+  });
+  const turned = { ...creature, nodes: creature.nodes.map((n) => ({ ...n, x: -n.x, z: -n.z })) };
+  a.opp = buildWorld3d(turned, strength, null, envKey, {
+    world: a.world,
+    ground: a.ground,
+    groups: GROUP_DUEL_B,
+    place: (size) => -size.back + gap,
+  });
+  return a;
+}
+
 /** 動かない関節（モーターなし・下限＝上限）でつながった骨をまとめる。戻り値: 骨ID → グループ番号 */
 export function rigidGroups(creature) {
   const parent = new Map(creature.bones.map((b) => [b.id, b.id]));
@@ -88,20 +113,25 @@ export function rigidGroups(creature) {
  * strength: 筋力の倍率（最大トルクに掛ける）
  * objective: 進化の目標。物や地形を置く目標なら一緒に組み立てる
  */
-export function buildWorld3d(creature, strength = 1, objective = null, envKey = null) {
+export function buildWorld3d(creature, strength = 1, objective = null, envKey = null, opts = {}) {
   const env = envOf({ env: envKey });
-  const world = new RAPIER.World({ x: 0, y: P.gravity * env.gravity, z: 0 });
+  // opts.world / opts.ground があれば、その世界にもう 1 体置く（2 体で対決）
+  const world = opts.world || new RAPIER.World({ x: 0, y: P.gravity * env.gravity, z: 0 });
+  const groups = opts.groups ?? GROUP_CREATURE;
   // 起き上がり：上下さかさま（前後の軸まわりに 180° 回した姿）で置く
   if (objective === 'rightup') creature = { ...creature, nodes: creature.nodes.map((n) => ({ ...n, y: -n.y, z: -n.z })) };
   world.timestep = P.dt;
   world.numSolverIterations = P.solverIterations;
   world.numInternalPgsIterations = P.internalPgsIterations;
 
-  const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
-  const ground = world.createCollider(
-    RAPIER.ColliderDesc.cuboid(5000, 0.5, 5000).setFriction(P.groundFriction).setCollisionGroups(GROUP_GROUND),
-    groundBody,
-  );
+  let ground = opts.ground;
+  if (!ground) {
+    const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+    ground = world.createCollider(
+      RAPIER.ColliderDesc.cuboid(5000, 0.5, 5000).setFriction(P.groundFriction).setCollisionGroups(GROUP_GROUND),
+      groundBody,
+    );
+  }
 
   const nodes = nodeMap(creature);
   const off = spawnOffset3d(creature);
@@ -112,6 +142,7 @@ export function buildWorld3d(creature, strength = 1, objective = null, envKey = 
   if (coreBone) size.core = coreInfo(toWorld(nodes.get(coreBone.from)), toWorld(nodes.get(coreBone.to)), coreBone.width);
   const arena = arenaFor(objective, size, '3d');
   if (arena && arena.base) off.y += arena.base;
+  if (opts.place) off.x += opts.place(size);
 
   // 骨ごとの形
   const shapes = creature.bones.map((b) => {
@@ -156,7 +187,7 @@ export function buildWorld3d(creature, strength = 1, objective = null, envKey = 
         .setRotation(sh.rot)
         .setDensity(sh.bone.density * P.densityScale)
         .setFriction(P.friction)
-        .setCollisionGroups(GROUP_CREATURE),
+        .setCollisionGroups(groups),
       body,
     );
     bodies.set(sh.bone.id, body);
@@ -321,13 +352,26 @@ export class Simulation3D {
     this.options = { ...SIM_DEFAULTS, ...options };
     this.creature = creature;
     this.genome = genome;
-    this.built = buildWorld3d(creature, this.options.strength, this.options.objective, this.options.env);
+    this.duel = this.options.objective === 'duel';
+    this.built = this.duel
+      ? buildDuel3d(creature, this.options.strength, this.options.env)
+      : buildWorld3d(creature, this.options.strength, this.options.objective, this.options.env);
     this.totalSteps = Math.round(this.options.duration / P.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
       this.dispose();
       throw new Error(`遺伝子の長さが合いません（${genome.length} ≠ モーター ${this.built.motors.length} × ${GENES_PER_JOINT}）`);
     }
-    this.genes = this.built.motors.map((_, i) => genome.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
+    const split = (g) => this.built.motors.map((_, i) => g.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
+    this.genes = split(genome);
+    // 対決の相手の遺伝子（指定がなければ自分と同じ）
+    if (this.duel) {
+      const opp = this.options.opponent || genome;
+      if (opp.length !== genome.length) {
+        this.dispose();
+        throw new Error('相手の遺伝子の長さが合いません');
+      }
+      this.oppGenes = split(opp);
+    }
     this.stepCount = 0;
     this.work = 0; // モーターの仕事の累計（省エネ歩行で使う）
     this.trackWork = this.options.objective === 'efficient';
@@ -355,12 +399,12 @@ export class Simulation3D {
     return this.stepCount * P.dt;
   }
 
-  centerOfMass() {
+  centerOfMass(bodyList = this.built.bodyList) {
     let m = 0;
     let x = 0;
     let y = 0;
     let z = 0;
-    for (const body of this.built.bodyList) {
+    for (const body of bodyList) {
       const bm = body.mass();
       const t = body.translation();
       m += bm;
@@ -382,6 +426,12 @@ export class Simulation3D {
       m.joint.configureMotorPosition(target, m.stiffness, m.damping);
       this.targets[i] = target;
     }
+    if (this.duel) {
+      this.built.opp.motors.forEach((m, i) => {
+        const [A, T, phi] = this.oppGenes[i];
+        m.joint.configureMotorPosition(m.mid + A * m.half * Math.sin((2 * Math.PI * t) / T + phi), m.stiffness, m.damping);
+      });
+    }
     this.applyMedium();
     world.step();
     this.stepCount++;
@@ -395,6 +445,10 @@ export class Simulation3D {
     const com = this.centerOfMass();
     this.distance = com.x - this.startX;
     this.tracker.update(com, this.env());
+    if (this.duel && this.tracker.duelAt >= 0) {
+      this.finish();
+      return false;
+    }
     // 溝や平均台から落ちたら終わり
     const fb = this.built.arena && this.built.arena.fallBelow;
     if (fb != null && com.y < fb) {
@@ -446,6 +500,7 @@ export class Simulation3D {
       body.applyImpulse({ x: m * k * (flow - v.x), y: m * k * -v.y, z: m * k * -v.z }, true);
     };
     for (const body of this.built.bodyList) push(body);
+    if (this.duel) for (const body of this.built.opp.bodyList) push(body);
     for (const { body } of this.built.props) push(body);
   }
 
@@ -461,6 +516,14 @@ export class Simulation3D {
       work: this.work,
       eref: this.eref,
     };
+    if (this.duel) {
+      const me = this.centerOfMass();
+      const b = this.centerOfMass(this.built.opp.bodyList);
+      base.duel = {
+        a: { d: Math.hypot(me.x, me.z), down: this.coreTouchesGround(this.built) },
+        b: { d: Math.hypot(b.x, b.z), down: this.coreTouchesGround(this.built.opp) },
+      };
+    }
     if (!props.length) return base;
     const pos = props.map((p) => {
       const c = p.body.translation();
@@ -480,7 +543,8 @@ export class Simulation3D {
   }
 
   checkExplosion() {
-    for (const body of this.built.bodyList) {
+    const all = this.duel ? [...this.built.bodyList, ...this.built.opp.bodyList] : this.built.bodyList;
+    for (const body of all) {
       const p = body.translation();
       const v = body.linvel();
       const w = body.angvel();
@@ -507,8 +571,10 @@ export class Simulation3D {
     return touched;
   }
 
-  coreTouchesGround() {
-    const { world, core, groundColliders } = this.built;
+  coreTouchesGround(built = this.built) {
+    const { world } = this.built;
+    const { core } = built;
+    const { groundColliders } = this.built;
     let touched = false;
     // コアと接触の可能性があるものだけ調べる（地形が多いとき速い）
     if (!this.groundHandles) this.groundHandles = new Set(groundColliders.map((c) => c.handle));
@@ -549,6 +615,7 @@ export class Simulation3D {
       fell: this.fell,
       dropped: this.dropped,
       exploded: this.exploded,
+      duel: this.duel ? this.tracker.duelResult : undefined,
     };
   }
 
@@ -568,7 +635,12 @@ export async function evaluate3d(creature, genome, options) {
 }
 
 /** initPhysics() 済みの前提で 1 個体を評価する */
-export function evaluate3dSync(creature, genome, options) {
+export function evaluate3dSync(creature, genome, options = {}) {
+  // 対決：相手の一覧（opponents）があれば、それぞれと戦った平均
+  if (options.objective === 'duel' && options.opponents && options.opponents.length) {
+    const results = options.opponents.map((opponent) => evaluate3dSync(creature, genome, { ...options, opponents: null, opponent }));
+    return { ...results[0], fitness: results.reduce((a, r) => a + r.fitness, 0) / results.length, matches: results.length };
+  }
   const sim = new Simulation3D(creature, genome, options);
   try {
     return sim.run();

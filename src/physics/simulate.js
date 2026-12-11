@@ -1,7 +1,7 @@
 // 1 個体を評価して適応度を返す。観察画面の再生も同じ Simulation を使うので、結果は一致する。
 
 import { PHYSICS, SIM_DEFAULTS, GENES_PER_JOINT } from '../config.js';
-import { buildWorld } from './build.js';
+import { buildWorld, buildDuel } from './build.js';
 import { ScoreTracker } from '../objectives.js';
 import { segmentDistance } from '../arena.js';
 
@@ -11,7 +11,7 @@ import { segmentDistance } from '../arena.js';
  */
 export function targetAngle(motor, gene, t) {
   const [A, T, phi] = gene;
-  return motor.mid + A * motor.half * Math.sin((2 * Math.PI * t) / T + phi);
+  return motor.mid + (motor.sign || 1) * A * motor.half * Math.sin((2 * Math.PI * t) / T + phi);
 }
 
 export class Simulation {
@@ -23,16 +23,24 @@ export class Simulation {
     this.options = { ...SIM_DEFAULTS, ...options };
     this.creature = creature;
     this.genome = genome;
-    this.built = buildWorld(creature, this.options.strength, this.options.objective, this.options.env);
+    this.duel = this.options.objective === 'duel';
+    this.built = this.duel
+      ? buildDuel(creature, this.options.strength, this.options.env)
+      : buildWorld(creature, this.options.strength, this.options.objective, this.options.env);
     this.totalSteps = Math.round(this.options.duration / PHYSICS.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
       throw new Error(
         `遺伝子の長さが合いません（${genome.length} ≠ モーター ${this.built.motors.length} × ${GENES_PER_JOINT}）`,
       );
     }
-    this.genes = this.built.motors.map((_, i) =>
-      genome.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT),
-    );
+    const split = (g) => this.built.motors.map((_, i) => g.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
+    this.genes = split(genome);
+    // 対決の相手の遺伝子（指定がなければ自分と同じ）
+    if (this.duel) {
+      const opp = this.options.opponent || genome;
+      if (opp.length !== genome.length) throw new Error('相手の遺伝子の長さが合いません');
+      this.oppGenes = split(opp);
+    }
     this.stepCount = 0;
     this.coreAngle0 = this.built.core.getAngle();
     this.work = 0; // モーターの仕事の累計（省エネ歩行で使う）
@@ -59,11 +67,11 @@ export class Simulation {
     return this.stepCount * PHYSICS.dt;
   }
 
-  centerOfMass() {
+  centerOfMass(bones = this.built.bones) {
     let m = 0;
     let x = 0;
     let y = 0;
-    for (const { body } of this.built.bones) {
+    for (const { body } of bones) {
       const bm = body.getMass();
       const c = body.getWorldCenter();
       m += bm;
@@ -87,6 +95,7 @@ export class Simulation {
       else if (speed < -PHYSICS.maxMotorSpeed) speed = -PHYSICS.maxMotorSpeed;
       m.joint.setMotorSpeed(speed);
     }
+    if (this.duel) this.driveMotors(this.built.opp.motors, this.oppGenes, t);
     this.applyMedium();
     world.step(PHYSICS.dt, PHYSICS.velocityIterations, PHYSICS.positionIterations);
     this.stepCount++;
@@ -106,6 +115,10 @@ export class Simulation {
     const com = this.centerOfMass();
     this.distance = com.x - this.startX;
     this.tracker.update(com, this.env());
+    if (this.duel && this.tracker.duelAt >= 0) {
+      this.finish();
+      return false;
+    }
     // 溝や平均台から落ちたら終わり
     const fb = this.built.arena && this.built.arena.fallBelow;
     if (fb != null && com.y < fb) {
@@ -131,6 +144,14 @@ export class Simulation {
     return true;
   }
 
+  driveMotors(motors, genes, t) {
+    for (let i = 0; i < motors.length; i++) {
+      const m = motors[i];
+      const err = targetAngle(m, genes[i], t) - m.joint.getJointAngle();
+      m.joint.setMotorSpeed(Math.max(-PHYSICS.maxMotorSpeed, Math.min(PHYSICS.maxMotorSpeed, PHYSICS.kp * err)));
+    }
+  }
+
   /** 環境の流れ（水・風）：体と物を流れの速さへ引きずる */
   applyMedium() {
     const { drag, flow } = this.built.env;
@@ -143,6 +164,7 @@ export class Simulation {
     };
     for (const { body } of this.built.bones) push(body);
     for (const { body } of this.built.props) push(body);
+    if (this.duel) for (const { body } of this.built.opp.bones) push(body);
   }
 
   /** 得点の計算に使う情報：コアの向き、置いた物の位置、体から 1 つ目の物までの最短距離など */
@@ -150,6 +172,14 @@ export class Simulation {
     const { props, bones, core } = this.built;
     const a = core.getAngle();
     const base = { heading: a, upright: -Math.cos(a - this.coreAngle0), work: this.work, eref: this.eref };
+    if (this.duel) {
+      const b = this.centerOfMass(this.built.opp.bones);
+      const me = this.centerOfMass();
+      base.duel = {
+        a: { d: Math.abs(me.x), down: this.coreTouchesGround(this.built) },
+        b: { d: Math.abs(b.x), down: this.coreTouchesGround(this.built.opp) },
+      };
+    }
     if (!props.length) return base;
     const pos = props.map((p) => {
       const c = p.body.getPosition();
@@ -170,7 +200,8 @@ export class Simulation {
   }
 
   checkExplosion() {
-    for (const { body } of this.built.bones) {
+    const all = this.duel ? [...this.built.bones, ...this.built.opp.bones] : this.built.bones;
+    for (const { body } of all) {
       const p = body.getPosition();
       const v = body.getLinearVelocity();
       const w = body.getAngularVelocity();
@@ -194,8 +225,8 @@ export class Simulation {
     return false;
   }
 
-  coreTouchesGround() {
-    const { core, ground } = this.built;
+  coreTouchesGround(built = this.built) {
+    const { core, ground } = built;
     for (let ce = core.getContactList(); ce; ce = ce.next) {
       if (ce.other === ground && ce.contact.isTouching()) return true;
     }
@@ -230,10 +261,16 @@ export class Simulation {
       fell: this.fell,
       dropped: this.dropped,
       exploded: this.exploded,
+      duel: this.duel ? this.tracker.duelResult : undefined,
     };
   }
 }
 
-export function evaluate(creature, genome, options) {
+export function evaluate(creature, genome, options = {}) {
+  // 対決：相手の一覧（opponents）があれば、それぞれと戦った平均
+  if (options.objective === 'duel' && options.opponents && options.opponents.length) {
+    const results = options.opponents.map((opponent) => new Simulation(creature, genome, { ...options, opponents: null, opponent }).run());
+    return { ...results[0], fitness: results.reduce((a, r) => a + r.fitness, 0) / results.length, matches: results.length };
+  }
   return new Simulation(creature, genome, options).run();
 }

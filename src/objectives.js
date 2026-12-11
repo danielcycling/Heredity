@@ -187,10 +187,21 @@ export const OBJECTIVES = {
   },
 };
 
+// 2 体で対決（同じ体どうし。相手は世代ごとに選ぶ）
+OBJECTIVES.duel = {
+  group: 'versus',
+  label: '押し出し相撲',
+  short: '得点',
+  unit: '点',
+  arena: true,
+  help: '同じ体の 2 体が土俵で向かい合う。相手を土俵（円）の外へ出すか、相手のコアを地面に着けたら勝ち。勝てば 10〜20 点（早いほど高い）、負ければ −10〜−20 点。時間切れなら、相手より中心に近いほど 0〜±5 点。相手は世代ごとに「これまでの最強」と集団からの抽選で選び、その平均が適応度になる。',
+};
+
 export const GROUPS = [
   { key: 'body', label: '体の動き' },
   { key: 'terrain', label: '地形' },
   { key: 'object', label: '物' },
+  { key: 'versus', label: '対決' },
 ];
 
 /** その次元（'2d' / '3d'）で選べる目標 */
@@ -228,6 +239,9 @@ export class ScoreTracker {
     this.goalDist0 = null;
     this.minGoalDist = Infinity;
     this.maxTilts = [];
+    this.duelAt = -1; // 勝負がついたステップ
+    this.duelResult = null; // 'win' | 'lose' | 'draw'
+    this.duelEdge = 0;
     this.turn = 0; // 向きの変化の合計（rad、符号つき）
     this.heading = null;
     this.vertical = 0; // 重心の上下の移動量の合計
@@ -267,6 +281,18 @@ export class ScoreTracker {
         if (this.goalDist0 === null) this.goalDist0 = dist;
         this.minGoalDist = Math.min(this.minGoalDist, dist);
       }
+    }
+    if (env && env.duel && this.duelAt < 0) {
+      const R = this.arena.ring;
+      const { a, b } = env.duel;
+      const aLose = a.d > R || a.down;
+      const bLose = b.d > R || b.down;
+      if (aLose || bLose) {
+        this.duelAt = this.steps;
+        this.duelResult = aLose && bLose ? 'draw' : bLose ? 'win' : 'lose';
+      }
+      // 時間切れのときの判定用：相手より中心に近いほど有利
+      this.duelEdge = Math.max(-1, Math.min(1, (b.d - a.d) / R));
     }
     if (env && Number.isFinite(env.heading)) {
       if (this.heading !== null) this.turn += Math.atan2(Math.sin(env.heading - this.heading), Math.cos(env.heading - this.heading));
@@ -322,6 +348,11 @@ export class ScoreTracker {
         if (this.goalAt >= 0) return 10 + 10 * (1 - this.goalAt / Math.max(1, this.totalSteps));
         if (!(this.goalDist0 > 0)) return 0;
         return 9.99 * Math.min(1, Math.max(0, 1 - this.minGoalDist / this.goalDist0));
+      }
+      case 'duel': {
+        if (this.duelAt < 0 || this.duelResult === 'draw') return this.duelAt < 0 ? 5 * this.duelEdge : 0;
+        const v = 10 + 10 * (1 - this.duelAt / Math.max(1, this.totalSteps));
+        return this.duelResult === 'win' ? v : -v;
       }
       case 'backward':
         return s.x - p.x;

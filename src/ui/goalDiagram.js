@@ -23,12 +23,12 @@ function rect(o, fill, extra = '') {
     transform="translate(${f(o.x)} ${f(o.y)}) rotate(${f(deg)})"/>`;
 }
 
-function creature(base) {
+function creature(base, body = C.body) {
   const y = base + 0.6;
   const legs = [-0.45, -0.3, 0.3, 0.45]
     .map((x, i) => `<line x1="${x}" y1="${f(y)}" x2="${x + (i % 2 ? 0.08 : -0.08)}" y2="${f(base)}" stroke="${C.leg}" stroke-width="0.07" stroke-linecap="round"/>`)
     .join('');
-  return `${legs}<line x1="-0.5" y1="${f(y)}" x2="0.5" y2="${f(y)}" stroke="${C.body}" stroke-width="0.16" stroke-linecap="round"/>`;
+  return `${legs}<line x1="-0.5" y1="${f(y)}" x2="0.5" y2="${f(y)}" stroke="${body}" stroke-width="0.16" stroke-linecap="round"/>`;
 }
 
 function arrow(x1, y1, x2, y2) {
@@ -46,7 +46,8 @@ export function goalDiagram(objective) {
   // 高台のコースでも全体が入るよう、縦横比 8:3 のまま広げる
   const y1 = Math.max(2.75, base + 1.6);
   const span = Math.max(8, ((y1 + 0.25) * 8) / 3);
-  const VIEW = { x0: -1, x1: span - 1, y0: -0.25, y1 };
+  const left = objective === 'duel' ? -span / 2 : -1; // 対決は土俵の中心を真ん中に
+  const VIEW = { x0: left, x1: left + span, y0: -0.25, y1 };
   const parts = [];
   // 地面（高台のコースでは溝の底）
   parts.push(`<rect x="${VIEW.x0}" y="-1" width="${VIEW.x1 - VIEW.x0}" height="1" fill="${C.ground}"/>`);
@@ -64,9 +65,13 @@ export function goalDiagram(objective) {
     }
   }
   // 起き上がりはさかさまの姿
-  parts.push(objective === 'rightup'
-    ? `<g transform="translate(0 ${f(base + 0.7)}) scale(1 -1)">${creature(0)}</g>`
-    : creature(base));
+  if (objective === 'duel') {
+    parts.push(`<g transform="translate(-0.65 0)">${creature(0)}</g>`, `<g transform="translate(0.65 0) scale(-1 1)">${creature(0, '#e76624')}</g>`);
+  } else {
+    parts.push(objective === 'rightup'
+      ? `<g transform="translate(0 ${f(base + 0.7)}) scale(1 -1)">${creature(0)}</g>`
+      : creature(base));
+  }
   for (const m of (arena && arena.markers) || []) {
     parts.push(`<line x1="${f(m.x)}" y1="0" x2="${f(m.x)}" y2="1.3" stroke="${C.prop}" stroke-width="0.04"/>
       <polygon points="${f(m.x)},1.3 ${f(m.x + 0.4)},1.15 ${f(m.x)},1.0" fill="${C.prop}"/>`);
@@ -78,6 +83,7 @@ export function goalDiagram(objective) {
     case 'jump': parts.push(arrow(0, base + 1, 0, base + 2.2)); break;
     case 'stand': parts.push(arrow(0.8, base + 0.2, 0.8, base + 1.6)); break;
     case 'topple': parts.push(arrow(arena.props[0].x, arena.props[0].y + 0.5, arena.props[0].x + 0.6, 0.25)); break;
+    case 'duel': parts.push(arrow(-0.2, 1.1, 1.6, 1.1)); break;
     case 'backward': parts.push(arrow(0.3, y, -0.95, y)); break;
     case 'spin': {
       const r = 0.45;
