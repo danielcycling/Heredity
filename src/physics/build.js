@@ -1,0 +1,127 @@
+// 体の JSON → Planck.js のワールドを組み立てる。
+
+import { World, Vec2, Box, Edge, RevoluteJoint } from '../../vendor/planck.mjs';
+import { SCALE, PHYSICS } from '../config.js';
+import { nodeMap, boneMap, boneLength } from '../model/creature.js';
+
+const DEG = Math.PI / 180;
+const CREATURE_GROUP = -1; // 負のグループ同士は衝突しない（自己衝突なし）
+
+/**
+ * @returns {{
+ *   world, ground, bodies: Map<string, Body>, core: Body,
+ *   joints: Array<{ def, joint, mid, half }>,   // creature.joints と同じ順
+ *   motors: Array<{ def, joint, mid, half }>,    // モーター付きのみ（遺伝子の順）
+ *   bones: Array<{ id, body, length, width, isCore }>
+ * }}
+ */
+export function buildWorld(creature) {
+  const world = new World({ gravity: Vec2(0, PHYSICS.gravity) });
+
+  const ground = world.createBody({ type: 'static' });
+  ground.createFixture({
+    shape: new Edge(Vec2(-1000, 0), Vec2(5000, 0)),
+    friction: PHYSICS.groundFriction,
+  });
+
+  const nodes = nodeMap(creature);
+  const offset = spawnOffset(creature);
+  const toWorld = (n) => Vec2(n.x * SCALE + offset.x, -n.y * SCALE + offset.y);
+
+  const bodies = new Map();
+  const bones = [];
+  for (const b of creature.bones) {
+    const p1 = toWorld(nodes.get(b.from));
+    const p2 = toWorld(nodes.get(b.to));
+    const len = Vec2.distance(p1, p2);
+    const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+    const body = world.createBody({
+      type: 'dynamic',
+      position: Vec2((p1.x + p2.x) / 2, (p1.y + p2.y) / 2),
+      angle,
+    });
+    const halfW = (b.width * SCALE) / 2;
+    body.createFixture({
+      shape: new Box(len / 2, halfW),
+      density: b.density,
+      friction: PHYSICS.friction,
+      filterGroupIndex: CREATURE_GROUP,
+    });
+    body.setUserData({ boneId: b.id });
+    bodies.set(b.id, body);
+    bones.push({ id: b.id, body, length: len, width: b.width * SCALE, isCore: b.id === creature.core });
+  }
+
+  const boneById = boneMap(creature);
+  const lenOf = (id) => boneLength(creature, boneById.get(id), nodes) * SCALE;
+  const g = Math.abs(PHYSICS.gravity);
+
+  const joints = [];
+  for (const j of creature.joints) {
+    const bodyA = bodies.get(j.boneA);
+    const bodyB = bodies.get(j.boneB);
+    const anchor = toWorld(nodes.get(j.node));
+    // モーターの強さの自動調整：つながる骨の 質量×長さ に比例
+    const maxTorque =
+      PHYSICS.torqueFactor * g * (bodyA.getMass() * lenOf(j.boneA) + bodyB.getMass() * lenOf(j.boneB));
+    const joint = world.createJoint(
+      new RevoluteJoint(
+        {
+          enableLimit: true,
+          lowerAngle: j.lower * DEG,
+          upperAngle: j.upper * DEG,
+          enableMotor: j.motor,
+          maxMotorTorque: j.motor ? maxTorque : 0,
+          motorSpeed: 0,
+        },
+        bodyA,
+        bodyB,
+        anchor,
+      ),
+    );
+    joints.push({
+      def: j,
+      joint,
+      mid: ((j.lower + j.upper) / 2) * DEG,
+      half: ((j.upper - j.lower) / 2) * DEG,
+    });
+  }
+
+  return {
+    world,
+    ground,
+    bodies,
+    bones,
+    core: bodies.get(creature.core),
+    joints,
+    motors: joints.filter((x) => x.def.motor),
+  };
+}
+
+/**
+ * 一番低い点（骨の太さを含む）が地面に触れる高さ、かつ重心がおおむね x=0 になる位置ずらし量(m)。
+ */
+export function spawnOffset(creature) {
+  const nodes = nodeMap(creature);
+  let minY = Infinity;
+  let sumX = 0;
+  let sumW = 0;
+  for (const b of creature.bones) {
+    const a = nodes.get(b.from);
+    const c = nodes.get(b.to);
+    if (!a || !c) continue;
+    const r = (b.width * SCALE) / 2;
+    // 物理座標では y が上向き
+    const ya = -a.y * SCALE;
+    const yc = -c.y * SCALE;
+    // 箱の角の最下点：端点から法線方向に r ずれる
+    const len = Math.hypot(c.x - a.x, c.y - a.y) || 1;
+    const nx = Math.abs((c.x - a.x) / len); // 法線の y 成分の大きさ = |cos|
+    minY = Math.min(minY, ya - r * nx, yc - r * nx);
+    const m = len * b.width * b.density;
+    sumX += ((a.x + c.x) / 2) * SCALE * m;
+    sumW += m;
+  }
+  if (!Number.isFinite(minY)) return { x: 0, y: 0 };
+  return { x: sumW > 0 ? -sumX / sumW : 0, y: -minY + PHYSICS.spawnClearance };
+}

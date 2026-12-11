@@ -1,0 +1,200 @@
+// 進化画面：GA を回し、世代・最高記録・平均とグラフを表示する。
+
+import { GA_DEFAULTS, SIM_DEFAULTS, defaultWorkerCount } from '../config.js';
+import { validate, motorJoints, clone, sameBody } from '../model/creature.js';
+import { GeneticAlgorithm } from '../ga/ga.js';
+import { EvalPool } from '../worker/pool.js';
+import { FitnessChart } from './chart.js';
+import { Player } from './player.js';
+
+const FIELDS = [
+  { k: 'populationSize', label: '個体数', min: 4, max: 2000, step: 1, int: true },
+  { k: 'eliteCount', label: 'エリート保存', min: 0, max: 100, step: 1, int: true },
+  { k: 'tournamentSize', label: 'トーナメントの大きさ', min: 1, max: 20, step: 1, int: true },
+  { k: 'mutationRate', label: '突然変異率', min: 0, max: 1, step: 0.01 },
+  { k: 'mutationStrength', label: '突然変異の強さ（範囲比 ±）', min: 0, max: 1, step: 0.01 },
+  { k: 'seed', label: '乱数シード', min: 0, max: 2 ** 31, step: 1, int: true },
+  { k: 'duration', label: '試行時間（秒）', min: 1, max: 60, step: 1, sim: true },
+  { k: 'workers', label: 'Worker の数', min: 1, max: 64, step: 1, int: true, worker: true },
+];
+
+export class EvolveScreen {
+  /**
+   * app: { getCreature(), getRun(), setRun(run), saveRun() }
+   * run: { creature, simOptions, ga: GeneticAlgorithm }
+   */
+  constructor(root, app) {
+    this.root = root;
+    this.app = app;
+    this.running = false;
+    this.pool = null;
+    this.poolSize = 0;
+    this.settings = { ...GA_DEFAULTS, duration: SIM_DEFAULTS.duration, workers: defaultWorkerCount() };
+
+    this.$ = (sel) => root.querySelector(sel);
+    this.chart = new FitnessChart(this.$('#chart'), this.$('#chart-tip'));
+    this.player = new Player(this.$('#evolve-preview'), { scale: 45 });
+    this.previewGen = -1;
+
+    this.$('#evo-start').onclick = () => this.start();
+    this.$('#evo-pause').onclick = () => this.pause();
+    this.$('#evo-reset').onclick = () => this.reset();
+    this.renderSettings();
+    new ResizeObserver(() => { this.chart.draw(); this.player.draw(); }).observe(this.$('#chart'));
+  }
+
+  renderSettings() {
+    const box = this.$('#evo-settings');
+    box.innerHTML = FIELDS.map(
+      (f) => `<label>${f.label}<input type="number" data-k="${f.k}" min="${f.min}" max="${f.max}" step="${f.step}" value="${this.settings[f.k]}"></label>`,
+    ).join('') + '<p class="muted">個体数・エリート・シード・試行時間の変更は、リセット後に反映されます。突然変異とトーナメントは次の世代から反映されます。</p>';
+    box.querySelectorAll('input').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const f = FIELDS.find((x) => x.k === inp.dataset.k);
+        let v = Number(inp.value);
+        if (!Number.isFinite(v)) v = this.settings[f.k];
+        v = Math.min(f.max, Math.max(f.min, f.int ? Math.round(v) : v));
+        inp.value = v;
+        this.settings[f.k] = v;
+        const run = this.app.getRun();
+        if (run && ['mutationRate', 'mutationStrength', 'tournamentSize'].includes(f.k)) {
+          run.ga.params[f.k] = v;
+        }
+      });
+    });
+  }
+
+  onShow() {
+    this.refresh();
+    if (this.player.sims.length) this.player.play();
+  }
+
+  /** 体が編集されて、今の進化結果と合わなくなったか */
+  isStale() {
+    const run = this.app.getRun();
+    return !!run && !sameBody(run.creature, this.app.getCreature());
+  }
+
+  ensurePool() {
+    if (!this.pool || this.poolSize !== this.settings.workers) {
+      if (this.pool) this.pool.terminate();
+      this.pool = new EvalPool(this.settings.workers);
+      this.poolSize = this.settings.workers;
+    }
+    return this.pool;
+  }
+
+  newRun() {
+    const creature = clone(this.app.getCreature());
+    const v = validate(creature);
+    if (!v.ok) {
+      this.showMessage('体に問題があります。エディタで直してください：' + v.errors.map((e) => e.message).join(' / '), true);
+      return null;
+    }
+    const motors = motorJoints(creature).length;
+    const ga = new GeneticAlgorithm(motors, {
+      populationSize: this.settings.populationSize,
+      eliteCount: this.settings.eliteCount,
+      tournamentSize: this.settings.tournamentSize,
+      mutationRate: this.settings.mutationRate,
+      mutationStrength: this.settings.mutationStrength,
+      seed: this.settings.seed,
+    });
+    const run = { creature, simOptions: { duration: this.settings.duration }, ga };
+    this.app.setRun(run);
+    this.previewGen = -1;
+    return run;
+  }
+
+  async start() {
+    if (this.running) return;
+    let run = this.app.getRun();
+    if (!run || this.isStale()) run = this.newRun();
+    if (!run) return;
+    this.running = true;
+    this.showMessage('');
+    this.refresh();
+    const pool = this.ensurePool();
+    try {
+      while (this.running) {
+        const t0 = performance.now();
+        await run.ga.step((pop) => pool.evaluateAll(run.creature, pop, run.simOptions));
+        this.lastGenMs = performance.now() - t0;
+        if (this.app.getRun() !== run) break; // 途中でリセットされた
+        if (run.ga.generation % 5 === 0) this.app.saveRun();
+        this.refresh();
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    } catch (err) {
+      console.error(err);
+      this.showMessage('評価中にエラーが起きました：' + err.message, true);
+    }
+    this.running = false;
+    this.app.saveRun();
+    this.refresh();
+  }
+
+  pause() {
+    this.running = false;
+    this.refresh();
+  }
+
+  reset() {
+    this.running = false;
+    this.app.setRun(null);
+    this.app.saveRun();
+    this.previewGen = -1;
+    this.player.pause();
+    this.player.clear();
+    this.showMessage('');
+    this.refresh();
+  }
+
+  showMessage(text, isError = false) {
+    const el = this.$('#evo-message');
+    el.textContent = text;
+    el.className = 'message' + (isError ? ' error' : '');
+    el.hidden = !text;
+  }
+
+  refresh() {
+    const run = this.app.getRun();
+    const hist = run ? run.ga.history : [];
+    const last = hist[hist.length - 1];
+    const ever = run ? run.ga.bestEver : null;
+    const set = (id, v) => { this.$(id).textContent = v; };
+    set('#stat-gen', run ? String(run.ga.generation) : '—');
+    set('#stat-best', last ? `${last.best.toFixed(2)} m` : '—');
+    set('#stat-ever', ever ? `${ever.best.toFixed(2)} m（第${ever.generation}世代）` : '—');
+    set('#stat-avg', last ? `${last.avg.toFixed(2)} m` : '—');
+    set('#stat-speed', this.running && this.lastGenMs ? `${(this.lastGenMs / 1000).toFixed(2)} 秒/世代` : '');
+    set('#evo-creature', run ? `対象：${run.creature.name}（モーター ${run.ga.motorCount}・個体数 ${run.ga.params.populationSize}）` : `対象：${this.app.getCreature().name}`);
+
+    this.$('#evo-start').disabled = this.running;
+    this.$('#evo-start').textContent = run && !this.isStale() && run.ga.generation > 0 ? '再開' : '開始';
+    this.$('#evo-pause').disabled = !this.running;
+    this.$('#evo-reset').disabled = !run;
+    this.$('#evo-stale').hidden = !this.isStale();
+    this.chart.setData(hist);
+
+    // プレビュー：これまでの最優秀が更新されたら差し替える
+    if (ever && ever.generation !== this.previewGen && this.root.classList.contains('active')) {
+      this.previewGen = ever.generation;
+      this.player.load([{ creature: run.creature, genome: ever.bestGenome, label: `第${ever.generation}世代の最優秀`, color: '#338ced' }]);
+      this.player.play();
+    }
+    this.renderTable(hist);
+  }
+
+  renderTable(hist) {
+    // 表での表示（最新 10 世代）
+    const rows = hist.slice(-10).reverse();
+    this.$('#evo-table tbody').innerHTML = rows
+      .map((h) => `<tr><td>${h.generation}</td><td>${h.best.toFixed(2)}</td><td>${h.avg.toFixed(2)}</td></tr>`)
+      .join('') || '<tr><td colspan="3" class="muted">まだ記録がありません</td></tr>';
+  }
+
+  onHide() {
+    this.player.pause();
+  }
+}

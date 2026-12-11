@@ -1,0 +1,10 @@
+{
+  "name": "heredity",
+  "private": true,
+  "type": "module",
+  "description": "体を作って進化させる 2D 生物シミュレーター",
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\"",
+    "serve": "python3 -m http.server 8000"
+  }
+}

@@ -1,0 +1,76 @@
+// Worker のプール。個体群を Worker の数に分けて並列に評価する。
+// Worker が使えない環境ではメインスレッドで評価する。
+
+import { evaluate } from '../physics/simulate.js';
+
+let jobCounter = 0;
+
+export class EvalPool {
+  constructor(size) {
+    this.size = Math.max(1, size | 0);
+    this.workers = [];
+    this.fallback = typeof Worker === 'undefined';
+    if (!this.fallback) {
+      try {
+        for (let i = 0; i < this.size; i++) {
+          this.workers.push(new Worker(new URL('./evalWorker.js', import.meta.url), { type: 'module' }));
+        }
+      } catch (err) {
+        console.warn('Worker を起動できなかったのでメインスレッドで評価します', err);
+        this.terminate();
+        this.fallback = true;
+      }
+    }
+  }
+
+  /** @returns {Promise<number[]>} genomes と同じ順の適応度 */
+  async evaluateAll(creature, genomes, options) {
+    if (this.fallback || this.workers.length === 0) {
+      const out = [];
+      for (let i = 0; i < genomes.length; i++) {
+        out.push(evaluate(creature, genomes[i], options).fitness);
+        // UI を固めないよう、ときどき処理を返す
+        if (i % 10 === 9) await new Promise((r) => setTimeout(r, 0));
+      }
+      return out;
+    }
+    const n = this.workers.length;
+    const chunk = Math.ceil(genomes.length / n);
+    const parts = [];
+    for (let w = 0; w < n; w++) {
+      const slice = genomes.slice(w * chunk, (w + 1) * chunk);
+      if (slice.length === 0) continue;
+      parts.push(this.run(this.workers[w], creature, slice, options));
+    }
+    const results = await Promise.all(parts);
+    return results.flat();
+  }
+
+  run(worker, creature, genomes, options) {
+    const jobId = ++jobCounter;
+    return new Promise((resolve, reject) => {
+      const onMessage = (e) => {
+        if (e.data.jobId !== jobId) return;
+        cleanup();
+        if (e.data.error) reject(new Error(e.data.error));
+        else resolve(e.data.fitness);
+      };
+      const onError = (e) => {
+        cleanup();
+        reject(new Error(e.message || 'Worker でエラーが起きました'));
+      };
+      const cleanup = () => {
+        worker.removeEventListener('message', onMessage);
+        worker.removeEventListener('error', onError);
+      };
+      worker.addEventListener('message', onMessage);
+      worker.addEventListener('error', onError);
+      worker.postMessage({ jobId, creature, genomes, options });
+    });
+  }
+
+  terminate() {
+    for (const w of this.workers) w.terminate();
+    this.workers = [];
+  }
+}

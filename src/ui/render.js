@@ -1,0 +1,150 @@
+// 物理ワールドの描画（Canvas 2D）。
+
+export const COLORS = {
+  sky: '#14171c',
+  skyGrid: '#1f242b',
+  ground: '#2a3038',
+  groundLine: '#5a6470',
+  text: '#9c9c9c',
+  bone: '#c9d1d9',
+  boneEdge: '#0e1014',
+  core: '#338ced',
+  motor: '#e76624',
+  joint: '#8b949e',
+  start: '#0aac23',
+  bad: '#eb6263',
+};
+
+/** canvas のピクセル数を表示サイズ × devicePixelRatio に合わせる */
+export function fitCanvas(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  return dpr;
+}
+
+/**
+ * camera: { x, y (m, 画面中央に来る点), scale (CSS px / m) }
+ * world → screen: sx = (x - cam.x) * s + W/2, sy = H*groundRatio - (y) * s ...
+ * 見やすさのため y は「地面が画面下から 25% の位置」に固定する。
+ */
+export function makeView(canvas, camera) {
+  const dpr = fitCanvas(canvas);
+  const W = canvas.width;
+  const H = canvas.height;
+  const s = camera.scale * dpr;
+  const groundY = H * 0.75 + camera.y * s;
+  return {
+    W, H, s, dpr,
+    sx: (x) => (x - camera.x) * s + W / 2,
+    sy: (y) => groundY - y * s,
+    wx: (px) => (px - W / 2) / s + camera.x,
+  };
+}
+
+export function drawBackground(ctx, view, opts = {}) {
+  const { W, H, s, dpr } = view;
+  const ox = opts.originX || 0; // 目盛りの 0m の位置
+  ctx.fillStyle = COLORS.sky;
+  ctx.fillRect(0, 0, W, H);
+
+  const k0 = Math.floor(view.wx(0) - ox);
+  const k1 = Math.ceil(view.wx(W) - ox);
+  const gy = view.sy(0);
+  ctx.lineWidth = 1;
+  // 5m ごとの縦線
+  ctx.strokeStyle = COLORS.skyGrid;
+  for (let k = k0; k <= k1; k++) {
+    if (k % 5 !== 0) continue;
+    const px = Math.round(view.sx(ox + k)) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, gy);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = COLORS.ground;
+  ctx.fillRect(0, gy, W, H - gy);
+  ctx.strokeStyle = COLORS.groundLine;
+  ctx.lineWidth = 2 * dpr;
+  ctx.beginPath();
+  ctx.moveTo(0, gy);
+  ctx.lineTo(W, gy);
+  ctx.stroke();
+
+  // 地面の目盛り（1m ごと、5m ごとに数字）
+  ctx.lineWidth = 1;
+  ctx.font = `${11 * dpr}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = COLORS.text;
+  for (let k = k0; k <= k1; k++) {
+    const px = Math.round(view.sx(ox + k)) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(px, gy);
+    ctx.lineTo(px, gy + (k % 5 === 0 ? 10 : 5) * dpr);
+    ctx.stroke();
+    if (k % 5 === 0 && s > 8) ctx.fillText(`${k}m`, px, gy + 14 * dpr);
+  }
+
+  if (opts.originX != null) {
+    const px = view.sx(opts.originX);
+    ctx.strokeStyle = COLORS.start;
+    ctx.setLineDash([4 * dpr, 4 * dpr]);
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, gy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+/** シミュレーション中の生き物を描く。opts.alpha で半透明（比較用のゴースト） */
+export function drawCreature(ctx, view, built, opts = {}) {
+  const { s, dpr } = view;
+  ctx.save();
+  ctx.globalAlpha = opts.alpha ?? 1;
+  for (const bone of built.bones) {
+    const p = bone.body.getPosition();
+    const a = bone.body.getAngle();
+    const len = bone.length * s;
+    const w = Math.max(2 * dpr, bone.width * s);
+    ctx.save();
+    ctx.translate(view.sx(p.x), view.sy(p.y));
+    ctx.rotate(-a);
+    ctx.fillStyle = bone.isCore ? opts.coreColor || COLORS.core : opts.boneColor || COLORS.bone;
+    ctx.strokeStyle = COLORS.boneEdge;
+    ctx.lineWidth = 1 * dpr;
+    ctx.beginPath();
+    roundRect(ctx, -len / 2, -w / 2, len, w, Math.min(w / 2, 4 * dpr));
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  for (const j of built.joints) {
+    const p = j.joint.getAnchorA();
+    ctx.fillStyle = j.def.motor ? COLORS.motor : COLORS.joint;
+    ctx.beginPath();
+    ctx.arc(view.sx(p.x), view.sy(p.y), (j.def.motor ? 4 : 3) * dpr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+export function roundRect(ctx, x, y, w, h, r) {
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x + w, y, x + w, y + r, r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x, y + h, x, y + h - r, r);
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+}

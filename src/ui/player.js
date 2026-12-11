@@ -1,0 +1,135 @@
+// シミュレーションを再生して描画する部品。観察画面と進化画面のプレビューで使う。
+// 主役 1 体＋比較用のゴースト 1 体まで。
+
+import { Simulation } from '../physics/simulate.js';
+import { drawBackground, drawCreature, makeView, COLORS } from './render.js';
+
+export class Player {
+  constructor(canvas, opts = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.speed = 1; // 1 フレームあたりのステップ数（0.25 = スロー）
+    this.loop = opts.loop ?? true;
+    this.scale = opts.scale ?? 60; // px / m
+    this.onUpdate = opts.onUpdate || (() => {});
+    this.sims = [];
+    this.entries = [];
+    this.playing = false;
+    this.acc = 0;
+    this.holdFrames = 0;
+    this.camera = { x: 0, y: 0, scale: this.scale };
+    this.raf = 0;
+    this.tick = this.tick.bind(this);
+    this.labels = [];
+  }
+
+  /**
+   * entries: [{ creature, genome, label, color }] 先頭が主役、2 体目はゴースト
+   */
+  load(entries) {
+    this.entries = entries;
+    this.restart();
+  }
+
+  restart() {
+    this.sims = this.entries.map((e) => new Simulation(e.creature, e.genome));
+    this.acc = 0;
+    this.holdFrames = 0;
+    if (this.sims[0]) {
+      const c = this.sims[0].centerOfMass();
+      this.camera.x = c.x;
+    }
+    this.draw();
+    this.onUpdate(this);
+  }
+
+  clear() {
+    this.entries = [];
+    this.sims = [];
+    this.draw();
+  }
+
+  play() {
+    if (this.playing) return;
+    this.playing = true;
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  pause() {
+    this.playing = false;
+    cancelAnimationFrame(this.raf);
+  }
+
+  toggle() {
+    if (this.playing) this.pause();
+    else this.play();
+  }
+
+  get done() {
+    return this.sims.length > 0 && this.sims.every((s) => s.done);
+  }
+
+  tick() {
+    if (!this.playing) return;
+    if (this.sims.length) {
+      if (this.done) {
+        if (this.loop && ++this.holdFrames > 90) this.restart();
+      } else {
+        this.acc += this.speed;
+        while (this.acc >= 1) {
+          this.acc -= 1;
+          for (const s of this.sims) s.step();
+        }
+      }
+      this.draw();
+      this.onUpdate(this);
+    }
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  draw() {
+    const { ctx, canvas } = this;
+    if (!canvas.clientWidth) return;
+    const main = this.sims[0];
+    if (main) {
+      // カメラは主役の重心を追う（なめらかに）
+      const c = main.centerOfMass();
+      if (Number.isFinite(c.x)) this.camera.x += (c.x - this.camera.x) * 0.15;
+    }
+    const view = makeView(canvas, this.camera);
+    drawBackground(ctx, view, { originX: main ? main.startX : 0 });
+    if (!main) {
+      ctx.fillStyle = COLORS.text;
+      ctx.font = `${14 * view.dpr}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText('再生する個体がありません', view.W / 2, view.H / 2);
+      return;
+    }
+    for (let i = this.sims.length - 1; i >= 0; i--) {
+      const e = this.entries[i];
+      drawCreature(ctx, view, this.sims[i].built, {
+        alpha: i === 0 ? 1 : 0.4,
+        coreColor: e.color,
+      });
+    }
+    // 左上に状態
+    ctx.font = `${12 * view.dpr}px system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    let y = 8 * view.dpr;
+    for (let i = 0; i < this.sims.length; i++) {
+      const s = this.sims[i];
+      const e = this.entries[i];
+      const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : ''].filter(Boolean).join('・');
+      ctx.fillStyle = e.color || COLORS.core;
+      ctx.fillRect(8 * view.dpr, y + 3 * view.dpr, 10 * view.dpr, 10 * view.dpr);
+      ctx.fillStyle = '#efefef';
+      ctx.fillText(
+        `${e.label || ''}  ${s.time.toFixed(1)}秒  距離 ${s.distance.toFixed(2)}m${s.done ? `  → 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}`,
+        24 * view.dpr,
+        y,
+      );
+      y += 18 * view.dpr;
+    }
+  }
+}

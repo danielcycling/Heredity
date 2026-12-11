@@ -1,0 +1,83 @@
+// 観察画面：最優秀個体の再生。スロー・早送り、過去の世代との見比べ。
+
+import { Player } from './player.js';
+
+const COLOR_A = '#338ced';
+const COLOR_B = '#e76624';
+
+export class ReplayScreen {
+  constructor(root, app) {
+    this.root = root;
+    this.app = app;
+    this.$ = (sel) => root.querySelector(sel);
+    this.player = new Player(this.$('#replay-canvas'), {
+      scale: 60,
+      onUpdate: () => this.updateButtons(),
+    });
+    this.selA = this.$('#replay-a');
+    this.selB = this.$('#replay-b');
+    this.speed = this.$('#replay-speed');
+    this.selA.onchange = () => this.load();
+    this.selB.onchange = () => this.load();
+    this.speed.onchange = () => { this.player.speed = Number(this.speed.value); };
+    this.$('#replay-play').onclick = () => { this.player.toggle(); this.updateButtons(); };
+    this.$('#replay-restart').onclick = () => { this.player.restart(); this.player.play(); this.updateButtons(); };
+    this.$('#replay-loop').onchange = (e) => { this.player.loop = e.target.checked; };
+    new ResizeObserver(() => this.player.draw()).observe(this.$('#replay-canvas'));
+    this.lastKey = '';
+  }
+
+  onShow() {
+    this.fillOptions();
+    this.load(true);
+    this.player.play();
+    this.updateButtons();
+  }
+
+  onHide() {
+    this.player.pause();
+  }
+
+  fillOptions() {
+    const run = this.app.getRun();
+    const hist = run ? run.ga.history : [];
+    const ever = run ? run.ga.bestEver : null;
+    const prevA = this.selA.value;
+    const prevB = this.selB.value;
+    const opts = hist
+      .slice()
+      .reverse()
+      .map((h) => `<option value="${h.generation}">第${h.generation}世代（${h.best.toFixed(2)}m）${ever && ever.generation === h.generation ? ' ★最高' : ''}</option>`)
+      .join('');
+    this.selA.innerHTML = opts;
+    this.selB.innerHTML = '<option value="">なし</option>' + opts;
+    // 選択を保つ。なければ A は歴代最高、B はなし
+    if (prevA && hist.some((h) => String(h.generation) === prevA)) this.selA.value = prevA;
+    else if (ever) this.selA.value = String(ever.generation);
+    if (prevB && hist.some((h) => String(h.generation) === prevB)) this.selB.value = prevB;
+    this.$('#replay-empty').hidden = hist.length > 0;
+  }
+
+  load(onlyIfChanged = false) {
+    const run = this.app.getRun();
+    const key = `${run ? run.ga.history.length : 0}|${this.selA.value}|${this.selB.value}|${run ? JSON.stringify(run.creature).length : 0}`;
+    if (onlyIfChanged && key === this.lastKey && this.player.sims.length) return;
+    this.lastKey = key;
+    if (!run || run.ga.history.length === 0) {
+      this.player.clear();
+      return;
+    }
+    const byGen = (g) => run.ga.history.find((h) => String(h.generation) === g);
+    const entries = [];
+    const a = byGen(this.selA.value);
+    if (a) entries.push({ creature: run.creature, genome: a.bestGenome, label: `A: 第${a.generation}世代`, color: COLOR_A });
+    const b = this.selB.value ? byGen(this.selB.value) : null;
+    if (b) entries.push({ creature: run.creature, genome: b.bestGenome, label: `B: 第${b.generation}世代`, color: COLOR_B });
+    this.player.speed = Number(this.speed.value);
+    this.player.load(entries);
+  }
+
+  updateButtons() {
+    this.$('#replay-play').textContent = this.player.playing ? '一時停止' : '再生';
+  }
+}

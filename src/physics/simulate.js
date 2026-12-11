@@ -1,0 +1,152 @@
+// 1 個体を評価して適応度を返す。観察画面の再生も同じ Simulation を使うので、結果は一致する。
+
+import { PHYSICS, SIM_DEFAULTS, GENES_PER_JOINT } from '../config.js';
+import { buildWorld } from './build.js';
+
+/**
+ * 遺伝子から各モーターの目標角度を計算する。
+ * θ*(t) = mid + A × half × sin(2πt/T + φ)
+ */
+export function targetAngle(motor, gene, t) {
+  const [A, T, phi] = gene;
+  return motor.mid + A * motor.half * Math.sin((2 * Math.PI * t) / T + phi);
+}
+
+export class Simulation {
+  /**
+   * @param creature 正規化・検証済みの体データ
+   * @param genome  長さ = モーター数 × 3 の数値配列
+   */
+  constructor(creature, genome, options = {}) {
+    this.options = { ...SIM_DEFAULTS, ...options };
+    this.creature = creature;
+    this.genome = genome;
+    this.built = buildWorld(creature);
+    this.totalSteps = Math.round(this.options.duration / PHYSICS.dt);
+    if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
+      throw new Error(
+        `遺伝子の長さが合いません（${genome.length} ≠ モーター ${this.built.motors.length} × ${GENES_PER_JOINT}）`,
+      );
+    }
+    this.genes = this.built.motors.map((_, i) =>
+      genome.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT),
+    );
+    this.stepCount = 0;
+    this.startX = this.centerOfMass().x;
+    this.done = false;
+    this.coreTouched = false;
+    this.exploded = false;
+    this.distance = 0;
+    this.fitness = 0;
+  }
+
+  get time() {
+    return this.stepCount * PHYSICS.dt;
+  }
+
+  centerOfMass() {
+    let m = 0;
+    let x = 0;
+    let y = 0;
+    for (const { body } of this.built.bones) {
+      const bm = body.getMass();
+      const c = body.getWorldCenter();
+      m += bm;
+      x += c.x * bm;
+      y += c.y * bm;
+    }
+    return { x: x / m, y: y / m };
+  }
+
+  /** 1 ステップ進める。終了していたら false */
+  step() {
+    if (this.done) return false;
+    const t = this.time;
+    const { motors, world } = this.built;
+    for (let i = 0; i < motors.length; i++) {
+      const m = motors[i];
+      const target = targetAngle(m, this.genes[i], t);
+      const err = target - m.joint.getJointAngle();
+      let speed = PHYSICS.kp * err;
+      if (speed > PHYSICS.maxMotorSpeed) speed = PHYSICS.maxMotorSpeed;
+      else if (speed < -PHYSICS.maxMotorSpeed) speed = -PHYSICS.maxMotorSpeed;
+      m.joint.setMotorSpeed(speed);
+    }
+    world.step(PHYSICS.dt, PHYSICS.velocityIterations, PHYSICS.positionIterations);
+    this.stepCount++;
+
+    if (this.checkExplosion()) {
+      this.exploded = true;
+      this.finish();
+      return false;
+    }
+    this.distance = this.centerOfMass().x - this.startX;
+    if (this.coreTouchesGround()) {
+      this.coreTouched = true;
+      this.finish();
+      return false;
+    }
+    if (this.stepCount >= this.totalSteps) {
+      this.finish();
+      return false;
+    }
+    return true;
+  }
+
+  checkExplosion() {
+    for (const { body } of this.built.bones) {
+      const p = body.getPosition();
+      const v = body.getLinearVelocity();
+      const w = body.getAngularVelocity();
+      if (
+        !Number.isFinite(p.x) || !Number.isFinite(p.y) ||
+        !Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(w) ||
+        Math.abs(p.x) > PHYSICS.maxCoord || Math.abs(p.y) > PHYSICS.maxCoord ||
+        Math.hypot(v.x, v.y) > PHYSICS.maxSpeed || Math.abs(w) > PHYSICS.maxSpeed * 4
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  coreTouchesGround() {
+    const { core, ground } = this.built;
+    for (let ce = core.getContactList(); ce; ce = ce.next) {
+      if (ce.other === ground && ce.contact.isTouching()) return true;
+    }
+    return false;
+  }
+
+  finish() {
+    this.done = true;
+    if (this.exploded) {
+      this.fitness = 0;
+      return;
+    }
+    let d = this.distance;
+    // ペナルティは前進ぶんにだけ掛ける（後退距離を半分にすると得をしてしまうため）
+    if (this.coreTouched && d > 0) d *= this.options.corePenalty;
+    this.fitness = d;
+  }
+
+  /** 最後まで回す */
+  run() {
+    while (this.step());
+    return this.result();
+  }
+
+  result() {
+    return {
+      fitness: this.fitness,
+      distance: this.distance,
+      steps: this.stepCount,
+      coreTouched: this.coreTouched,
+      exploded: this.exploded,
+    };
+  }
+}
+
+export function evaluate(creature, genome, options) {
+  return new Simulation(creature, genome, options).run();
+}
