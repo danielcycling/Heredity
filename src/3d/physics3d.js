@@ -74,11 +74,18 @@ export function buildDuel3d(creature, strength = 1, envKey = null) {
       return -(size.front + gap);
     },
   });
-  const turned = { ...creature, nodes: creature.nodes.map((n) => ({ ...n, x: -n.x, z: -n.z })) };
+  // y 軸まわりに 180° 回した体。x・z 軸の関節は回転の向きが逆になるので、可動域と動かす向きも反転する
+  const flips = (j) => j.axis !== 'y';
+  const turned = {
+    ...creature,
+    nodes: creature.nodes.map((n) => ({ ...n, x: -n.x, z: -n.z })),
+    joints: creature.joints.map((j) => (flips(j) ? { ...j, lower: -j.upper, upper: -j.lower } : j)),
+  };
   a.opp = buildWorld3d(turned, strength, null, envKey, {
     world: a.world,
     ground: a.ground,
     groups: GROUP_DUEL_B,
+    sign: (j) => (flips(j) ? -1 : 1),
     place: (size) => -size.back + gap,
   });
   return a;
@@ -237,6 +244,7 @@ export function buildWorld3d(creature, strength = 1, objective = null, envKey = 
       def: j, joint, bodyA, bodyB, axis, localAnchorA: a1, maxTorque, stiffness, damping,
       mid: ((j.lower + j.upper) / 2) * DEG,
       half: ((j.upper - j.lower) / 2) * DEG,
+      sign: opts.sign ? opts.sign(j) : 1,
     });
   }
 
@@ -429,7 +437,7 @@ export class Simulation3D {
     if (this.duel) {
       this.built.opp.motors.forEach((m, i) => {
         const [A, T, phi] = this.oppGenes[i];
-        m.joint.configureMotorPosition(m.mid + A * m.half * Math.sin((2 * Math.PI * t) / T + phi), m.stiffness, m.damping);
+        m.joint.configureMotorPosition(m.mid + m.sign * A * m.half * Math.sin((2 * Math.PI * t) / T + phi), m.stiffness, m.damping);
       });
     }
     this.applyMedium();

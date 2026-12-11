@@ -36,6 +36,17 @@ test('2 体は土俵の中心をはさんで左右対称に、離れて置かれ
   s3.dispose();
 });
 
+test('同じ遺伝子どうしなら、最初は左右対称に動く（3D は x・z 軸の関節の向きも反転）', () => {
+  const n = motorJoints3d(q3).length;
+  const g = Array.from({ length: n * 3 }, (_, i) => [0.8, 0.7, 1.3][i % 3]);
+  const s = new Simulation3D(q3, g, { objective: 'duel', opponent: g });
+  for (let i = 0; i < 15; i++) s.step();
+  const a = s.centerOfMass();
+  const b = s.centerOfMass(s.built.opp.bodyList);
+  assert.ok(Math.abs(a.x + b.x) < 0.005 && Math.abs(a.y - b.y) < 0.005 && Math.abs(a.z + b.z) < 0.005, `${a.x + b.x} ${a.y - b.y} ${a.z + b.z}`);
+  s.dispose();
+});
+
 test('2 体はぶつかり合う（2D・3D）', () => {
   const s = new Simulation(q, still(motorJoints(q).length), { objective: 'duel', duration: 2 });
   s.step();
