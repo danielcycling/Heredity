@@ -9,7 +9,7 @@ import { PHYSICS3D as P, AXES } from './config3d.js';
 import { GENES_PER_JOINT, SIM_DEFAULTS } from '../config.js';
 import { nodeMap, boneLength3d } from './creature3d.js';
 import { ScoreTracker } from '../objectives.js';
-import { arenaFor, measure, segmentDistance, coreInfo } from '../arena.js';
+import { arenaFor, measure, segmentDistance, coreInfo, duelArena } from '../arena.js';
 import { envOf } from '../environments.js';
 
 export { RAPIER };
@@ -61,27 +61,36 @@ export function spawnOffset3d(creature) {
   return { x: sw ? -sx / sw : 0, y: -minY + P.spawnClearance, z: sw ? -sz / sw : 0 };
 }
 
+/** 体の前後の長さ(m)（土俵の大きさと立ち位置の間合いに使う） */
+export function bodyLength3d(creature) {
+  const xs = creature.nodes.map((n) => n.x);
+  return xs.length ? Math.max(0.1, Math.max(...xs) - Math.min(...xs)) : 0.5;
+}
+
 /**
- * 2 体で対決：同じ体を上から見て 180° 回して向かい合わせに置く。A（-x 側、+x 向き）の build に opp を付けて返す
- * 2 体は互いにぶつかるが、それぞれ自分とはぶつからない
+ * 2 体で対決：A（-x 側、+x 向き）と、上から見て 180° 回した B（+x 側、-x 向き）を向かい合わせに置く。
+ * A の build に opp を付けて返す。2 体は互いにぶつかるが、それぞれ自分とはぶつからない
+ * opp: { creature, strength }（なければ A と同じ）
+ * spacing: 間合いの倍率（延長戦で広げる）
  */
-export function buildDuel3d(creature, strength = 1, envKey = null) {
-  let gap = 0;
+export function buildDuel3d(creature, strength = 1, envKey = null, opp = {}, spacing = 1) {
+  const other = opp.creature || creature;
+  const la = bodyLength3d(creature);
+  const lb = bodyLength3d(other);
+  const gap = Math.max(0.05, 0.15 * ((la + lb) / 2)) * spacing;
   const a = buildWorld3d(creature, strength, 'duel', envKey, {
     groups: GROUP_DUEL_A,
-    place: (size) => {
-      gap = Math.max(0.05, 0.15 * size.length);
-      return -(size.front + gap);
-    },
+    place: (size) => -(size.front + gap),
   });
+  a.arena = { ...a.arena, ...duelArena(Math.max(la, lb), '3d') };
   // y 軸まわりに 180° 回した体。x・z 軸の関節は回転の向きが逆になるので、可動域と動かす向きも反転する
   const flips = (j) => j.axis !== 'y';
   const turned = {
-    ...creature,
-    nodes: creature.nodes.map((n) => ({ ...n, x: -n.x, z: -n.z })),
-    joints: creature.joints.map((j) => (flips(j) ? { ...j, lower: -j.upper, upper: -j.lower } : j)),
+    ...other,
+    nodes: other.nodes.map((n) => ({ ...n, x: -n.x, z: -n.z })),
+    joints: other.joints.map((j) => (flips(j) ? { ...j, lower: -j.upper, upper: -j.lower } : j)),
   };
-  a.opp = buildWorld3d(turned, strength, null, envKey, {
+  a.opp = buildWorld3d(turned, opp.strength ?? strength, null, envKey, {
     world: a.world,
     ground: a.ground,
     groups: GROUP_DUEL_B,
@@ -362,7 +371,8 @@ export class Simulation3D {
     this.genome = genome;
     this.duel = this.options.objective === 'duel';
     this.built = this.duel
-      ? buildDuel3d(creature, this.options.strength, this.options.env)
+      ? buildDuel3d(creature, this.options.strength, this.options.env,
+        { creature: this.options.oppCreature, strength: this.options.oppStrength }, this.options.spacing || 1)
       : buildWorld3d(creature, this.options.strength, this.options.objective, this.options.env);
     this.totalSteps = Math.round(this.options.duration / P.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
@@ -374,11 +384,12 @@ export class Simulation3D {
     // 対決の相手の遺伝子（指定がなければ自分と同じ）
     if (this.duel) {
       const opp = this.options.opponent || genome;
-      if (opp.length !== genome.length) {
+      const om = this.built.opp.motors;
+      if (opp.length !== om.length * GENES_PER_JOINT) {
         this.dispose();
         throw new Error('相手の遺伝子の長さが合いません');
       }
-      this.oppGenes = split(opp);
+      this.oppGenes = om.map((_, i) => opp.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
     }
     this.stepCount = 0;
     this.work = 0; // モーターの仕事の累計（省エネ歩行で使う）
@@ -627,6 +638,8 @@ export class Simulation3D {
       dropped: this.dropped,
       exploded: this.exploded,
       duel: this.duel ? this.tracker.duelResult : undefined,
+      duelHow: this.duel ? this.tracker.duelHow : undefined,
+      duelEdge: this.duel ? this.tracker.duelEdge : undefined,
     };
   }
 

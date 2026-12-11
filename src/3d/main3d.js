@@ -3,13 +3,14 @@
 import { Editor3D, esc } from './editor3d.js';
 import { EvolveScreen } from '../ui/evolve.js';
 import { ReplayScreen } from '../ui/replay.js';
+import { VersusScreen } from '../ui/versus.js';
 import { SAMPLES3D, getSample3d } from './samples3d.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
 import { cleanSimOptions } from '../simOptions.js';
 import { EvalPool } from '../worker/pool.js';
 import { createStorage } from '../storage.js';
 import { motorJoints, emptyCreature3d, sameBody, validate3d, normalize3d } from './creature3d.js';
-import { evaluate3d } from './physics3d.js';
+import { evaluate3d, initPhysics, buildWorld3d } from './physics3d.js';
 import { Player3D } from './render3d.js';
 
 const storage = createStorage({ prefix: 'heredity3d', format: 'heredity3d', normalize: normalize3d });
@@ -158,15 +159,34 @@ const kit = {
   motorCount: (c) => motorJoints(c).length,
   createPool: (size) => new EvalPool(size, { workerUrl: new URL('./evalWorker3d.js', import.meta.url), evaluate: evaluate3d }),
   createPlayer: (canvas, opts) => new Player3D(canvas, opts),
+  storage,
+  normalize: normalize3d,
+  async massOf(c) {
+    await initPhysics();
+    const b = buildWorld3d(c);
+    const m = b.bodyList.reduce((sum, x) => sum + x.mass(), 0);
+    b.world.free();
+    return m;
+  },
 };
 const evolve = new EvolveScreen(document.getElementById('screen-evolve'), app, kit);
 const replay = new ReplayScreen(document.getElementById('screen-replay'), app, kit);
+const versus = new VersusScreen(document.getElementById('screen-versus'), app, kit, (t) => toast(t));
+app.addFighter = (f) => {
+  try {
+    const saved = versus.register(f);
+    toast(`「${saved.name}」を ④ 対戦 の選手に登録しました`);
+  } catch (err) {
+    toast('登録できませんでした：' + err.message);
+  }
+};
 
 // ---- タブ ----
 const screens = {
   editor: { el: editorRoot, onShow: () => editor.render(), onHide: () => {} },
   evolve: { el: evolve.root, onShow: () => evolve.onShow(), onHide: () => evolve.onHide() },
   replay: { el: replay.root, onShow: () => replay.onShow(), onHide: () => replay.onHide() },
+  versus: { el: versus.root, onShow: () => versus.onShow(), onHide: () => versus.onHide() },
 };
 let current = null;
 function show(name) {

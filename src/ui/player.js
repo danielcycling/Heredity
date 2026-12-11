@@ -1,7 +1,7 @@
 // シミュレーションを再生して描画する部品。観察画面と進化画面のプレビューで使う。
 // 主役 1 体＋比較用のゴースト 1 体まで。
 
-import { OBJECTIVES, unitOf } from '../objectives.js';
+import { OBJECTIVES, unitOf, duelText } from '../objectives.js';
 import { Simulation } from '../physics/simulate.js';
 import { drawBackground, drawCreature, drawArena, makeView, COLORS } from './render.js';
 
@@ -38,7 +38,7 @@ export class Player {
     this.holdFrames = 0;
     if (this.sims[0]) {
       const c = this.sims[0].centerOfMass();
-      this.camera.x = c.x;
+      this.camera.x = this.sims[0].duel ? 0 : c.x;
       this.camera.y = Math.max(0, c.y - 2);
     }
     this.draw();
@@ -94,13 +94,17 @@ export class Player {
     if (!canvas.clientWidth) return;
     const main = this.sims[0];
     if (main) {
-      // カメラは主役の重心を追う（なめらかに）
+      // カメラは主役の重心を追う（なめらかに）。対決は 2 体の真ん中
       const c = main.centerOfMass();
+      if (main.duel) c.x = (c.x + main.centerOfMass(main.built.opp.bones).x) / 2;
       if (Number.isFinite(c.x)) this.camera.x += (c.x - this.camera.x) * 0.15;
       // 階段などで高い所へ行ったら、上にもついていく（ふだんは地面を固定）
       const ty = Number.isFinite(c.y) ? Math.max(0, c.y - 2) : 0;
       this.camera.y += (ty - this.camera.y) * 0.1;
     }
+    // 対決は土俵全体が入るように縮める（狭い画面のとき）
+    const ring = main && main.duel && main.built.arena ? main.built.arena.ring : 0;
+    this.camera.scale = ring ? Math.min(this.scale, canvas.clientWidth / (2.3 * ring)) : this.scale;
     const view = makeView(canvas, this.camera);
     drawBackground(ctx, view, { originX: main ? (main.duel ? 0 : main.startX) : 0 }); // 対決は土俵の中心が 0m
     if (!main) {
@@ -112,9 +116,9 @@ export class Player {
     }
     drawArena(ctx, view, main.built);
     for (let i = this.sims.length - 1; i >= 1; i--) drawArena(ctx, view, this.sims[i].built, { statics: false, alpha: 0.4 });
-    for (const sim of this.sims) {
-      if (sim.built.opp) drawCreature(ctx, view, sim.built.opp, { coreColor: '#e76624' });
-    }
+    this.sims.forEach((sim, i) => {
+      if (sim.built.opp) drawCreature(ctx, view, sim.built.opp, { coreColor: this.entries[i].oppColor || '#e76624' });
+    });
     for (let i = this.sims.length - 1; i >= 0; i--) {
       const e = this.entries[i];
       drawCreature(ctx, view, this.sims[i].built, {
@@ -130,12 +134,14 @@ export class Player {
     for (let i = 0; i < this.sims.length; i++) {
       const s = this.sims[i];
       const e = this.entries[i];
-      const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? { win: '勝ち', lose: '負け', draw: '引き分け' }[s.tracker.duelResult] || '' : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
+      const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? duelText(s, e) : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
       ctx.fillStyle = e.color || COLORS.core;
       ctx.fillRect(8 * view.dpr, y + 3 * view.dpr, 10 * view.dpr, 10 * view.dpr);
       ctx.fillStyle = '#efefef';
       ctx.fillText(
-        `${e.label || ''}  ${s.time.toFixed(1)}秒  ${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `  → 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}`,
+        e.duelText // 対戦画面：得点や適応度は出さず、勝敗だけ
+          ? `${e.label || ''}  ${s.time.toFixed(1)}秒${flags ? `（${flags}）` : ''}`
+          : `${e.label || ''}  ${s.time.toFixed(1)}秒  ${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `  → 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}`,
         24 * view.dpr,
         y,
       );

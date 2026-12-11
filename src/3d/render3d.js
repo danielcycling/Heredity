@@ -1,6 +1,6 @@
 // 3D 描画（Three.js）：シーン、軌道カメラ、生き物の表示、再生部品 Player3D。
 
-import { OBJECTIVES, unitOf } from '../objectives.js';
+import { OBJECTIVES, unitOf, duelText } from '../objectives.js';
 import * as THREE from '../../vendor/three/three.module.js';
 import { Simulation3D, initPhysics, boneTransform, jointWorldPosition } from './physics3d.js';
 
@@ -380,14 +380,15 @@ export class Player3D {
   restart() {
     this.disposeSims();
     this.sims = this.entries.map((e) => new Simulation3D(e.creature, e.genome, e.options));
+    const hex = (c, d) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : d);
     this.views = this.sims.map((s, i) => new CreatureView(this.stage.scene, s.built, {
-      color: i === 0 ? COLORS3D.core : COLORS3D.ghost,
+      color: i === 0 ? hex(this.entries[i].color, COLORS3D.core) : COLORS3D.ghost,
       ghost: i > 0,
     }));
-    // 対決の相手（オレンジ）
-    for (const s of this.sims) {
-      if (s.built.opp) this.views.push(new CreatureView(this.stage.scene, s.built.opp, { color: COLORS3D.ghost }));
-    }
+    // 対決の相手（ふだんはオレンジ）
+    this.sims.forEach((s, i) => {
+      if (s.built.opp) this.views.push(new CreatureView(this.stage.scene, s.built.opp, { color: hex(this.entries[i].oppColor, COLORS3D.ghost) }));
+    });
     this.acc = 0;
     this.holdFrames = 0;
     if (this.sims[0]) {
@@ -395,10 +396,14 @@ export class Player3D {
       // 生き物の大きさに合わせて、見る高さと距離を決める
       const ys = this.sims[0].built.bones.map((bn) => bn.body.translation().y + bn.localPos.y);
       const height = Math.max(0.3, Math.max(...ys) - Math.min(...ys) + 0.3);
-      this.orbit.target.set(c.x, c.y, c.z);
+      this.orbit.target.set(this.sims[0].duel ? 0 : c.x, c.y, this.sims[0].duel ? 0 : c.z);
       this.orbit.dist = Math.max(2.4, height * 2.4);
+      // 対決は土俵全体が見えるくらい離れる
+      const ring = this.sims[0].duel && this.sims[0].built.arena ? this.sims[0].built.arena.ring : 0;
+      if (ring) this.orbit.dist = Math.max(this.orbit.dist, ring * 1.8);
       this.orbit.update();
       this.startLine.position.x = this.sims[0].startX;
+      this.startLine.visible = !this.sims[0].duel; // 対決にスタートラインはない
     }
     this.draw();
     this.onUpdate(this);
@@ -460,6 +465,12 @@ export class Player3D {
     if (main) {
       for (const v of this.views) v.update();
       const c = main.centerOfMass();
+      if (main.duel) {
+        // 対決は 2 体の真ん中を見る
+        const o = main.centerOfMass(main.built.opp.bodyList);
+        c.x = (c.x + o.x) / 2;
+        c.z = (c.z + o.z) / 2;
+      }
       if (Number.isFinite(c.x)) {
         // カメラは主役の重心を追う
         const dx = (c.x - this.orbit.target.x) * 0.12;
@@ -475,8 +486,9 @@ export class Player3D {
     this.label.innerHTML = main
       ? this.sims.map((s, i) => {
           const e = this.entries[i];
-          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? { win: '勝ち', lose: '負け', draw: '引き分け' }[s.tracker.duelResult] || '' : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
-          const color = i === 0 ? '#338ced' : '#e76624';
+          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? duelText(s, e) : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
+          const color = i === 0 ? e.color || '#338ced' : '#e76624';
+          if (e.duelText) return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒${flags ? `（${flags}）` : ''}</div>`;
           return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `　→ 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}</div>`;
         }).join('')
       : '<div class="muted">再生する個体がありません</div>';

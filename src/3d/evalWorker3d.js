@@ -5,9 +5,13 @@ import { initPhysics, evaluate3dSync } from './physics3d.js';
 const ready = initPhysics();
 
 self.onmessage = async (e) => {
-  const { jobId, creature, genomes, options } = e.data;
+  const { jobId, creature, genomes, options, bouts } = e.data;
   try {
     await ready;
+    if (bouts) {
+      self.postMessage({ jobId, results: bouts.map((b) => evaluate3dSync(b.creature, b.genome, b.options)) });
+      return;
+    }
     const fitness = genomes.map((g) => evaluate3dSync(creature, g, options).fitness);
     self.postMessage({ jobId, fitness });
   } catch (err) {

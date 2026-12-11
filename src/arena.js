@@ -43,6 +43,15 @@ export function measure(points) {
   };
 }
 
+/**
+ * 対決の土俵（半径 R の円、中心は x=0）。外に出るかコアが地面に着いたら負け。
+ * 半径は大きい方の体長 × 2（体の大きさが違う 2 体でも同じ決め方）
+ */
+export function duelArena(length, dim) {
+  const ring = Math.max(1.5, 2 * length);
+  return { ...empty(), ring, allowCoreTouch: true, markers: dim === '2d' ? [{ x: -ring }, { x: ring }] : [], rings: [{ r: ring }] };
+}
+
 const DEPTH = 40; // 3D の地形の奥行き
 
 /** 地面(y=0)から top までの箱（地形用） */
@@ -221,11 +230,7 @@ export function arenaFor(objective, size, dim = '2d') {
   if (objective === 'rightup') {
     return { ...empty(), flip: true, allowCoreTouch: true };
   }
-  if (objective === 'duel') {
-    // 土俵（半径 R の円、中心は x=0）。外に出るかコアが地面に着いたら負け
-    const ring = Math.max(1.5, 2 * L);
-    return { ...empty(), ring, allowCoreTouch: true, markers: dim === '2d' ? [{ x: -ring }, { x: ring }] : [], rings: [{ r: ring }] };
-  }
+  if (objective === 'duel') return duelArena(L, dim);
   if (objective === 'kickup') {
     // 前方の地面に軽いボール。どれだけ高く上げられるか
     const r = Math.max(0.06, 0.2 * H);

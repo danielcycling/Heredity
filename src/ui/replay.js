@@ -1,6 +1,7 @@
 // 観察画面：最優秀個体の再生。スロー・早送り、過去の世代との見比べ。
 
 import { objectiveOf, unitOf } from '../objectives.js';
+import { fighterFromRun } from './versus.js';
 
 const COLOR_A = '#338ced';
 const COLOR_B = '#e76624';
@@ -26,6 +27,13 @@ export class ReplayScreen {
     this.$('#replay-loop').onchange = (e) => { this.player.loop = e.target.checked; };
     new ResizeObserver(() => this.player.draw()).observe(this.$('#replay-canvas'));
     this.lastKey = '';
+    const fb = this.$('#replay-fighter');
+    if (fb) {
+      fb.onclick = () => {
+        const f = fighterFromRun(app.getRun(), Number(this.selA.value));
+        if (f && app.addFighter) app.addFighter(f);
+      };
+    }
   }
 
   onShow() {

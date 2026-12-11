@@ -44,6 +44,8 @@ export function createStorage({ prefix, format, normalize, version = 1 }) {
   const KEY_CURRENT = `${prefix}.current`;
   const KEY_LIBRARY = `${prefix}.library`;
   const KEY_RUN = `${prefix}.run`;
+  const KEY_FIGHTERS = `${prefix}.fighters`;
+  const FIGHTER_FORMAT = `${format}-fighter`;
 
   const api = {
     FORMAT: format,
@@ -109,6 +111,30 @@ export function createStorage({ prefix, format, normalize, version = 1 }) {
       return { creature: normalize(data), history: null, simOptions: null };
     },
 
+    /** 対戦の選手（名前 → 選手データ） */
+    FIGHTER_FORMAT,
+    listFighters: (store) => readJSON(store, KEY_FIGHTERS, {}),
+    saveFighter(fighter, store) {
+      const all = api.listFighters(store);
+      all[fighter.name] = fighter;
+      return writeJSON(store, KEY_FIGHTERS, all);
+    },
+    deleteFighter(name, store) {
+      const all = api.listFighters(store);
+      delete all[name];
+      return writeJSON(store, KEY_FIGHTERS, all);
+    },
+    fighterFileData: (fighter) => ({ format: FIGHTER_FORMAT, version, fighter }),
+    /** 選手ファイルを読む（中身の確認は呼び出し側の normalizeFighter で） */
+    fighterFromFileData(text) {
+      const data = typeof text === 'string' ? JSON.parse(text) : text;
+      if (!data || data.format !== FIGHTER_FORMAT || !data.fighter) {
+        if (data && typeof data.format === 'string') throw new Error(`このファイルは「${data.format}」用です（選手ファイルではありません）`);
+        throw new Error('選手ファイルではありません');
+      }
+      return data.fighter;
+    },
+
     downloadJSON,
     pickJSONFile,
   };
@@ -146,4 +172,5 @@ const storage2d = createStorage({ prefix: 'heredity', format: 'heredity', normal
 export const {
   FORMAT, VERSION, saveCurrent, loadCurrent, listLibrary, saveToLibrary, deleteFromLibrary,
   saveRun, loadRun, toFileData, fromFileData,
+  FIGHTER_FORMAT, listFighters, saveFighter, deleteFighter, fighterFileData, fighterFromFileData,
 } = storage2d;

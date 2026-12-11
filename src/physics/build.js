@@ -1,7 +1,7 @@
 // 体の JSON → Planck.js のワールドを組み立てる。
 
 import { World, Vec2, Box, Circle, Edge, RevoluteJoint } from '../../vendor/planck.mjs';
-import { arenaFor, measure, coreInfo } from '../arena.js';
+import { arenaFor, measure, coreInfo, duelArena } from '../arena.js';
 import { envOf } from '../environments.js';
 import { SCALE, PHYSICS } from '../config.js';
 import { nodeMap, boneMap, boneLength } from '../model/creature.js';
@@ -154,24 +154,35 @@ export function buildWorld(creature, strength = 1, objective = null, envKey = nu
   };
 }
 
+/** 体の前後の長さ(m)（土俵の大きさと立ち位置の間合いに使う） */
+export function bodyLength(creature) {
+  const xs = creature.nodes.map((n) => n.x * SCALE);
+  return xs.length ? Math.max(0.1, Math.max(...xs) - Math.min(...xs)) : 0.5;
+}
+
 /**
- * 2 体で対決：同じ体を左右反転して向かい合わせに置く。A（左、右向き）の build に opp（右、左向き）を付けて返す
+ * 2 体で対決：A（左、右向き）と、左右反転した B（右、左向き）を向かい合わせに置く。
+ * A の build に opp を付けて返す。
+ * opp: { creature, strength }（なければ A と同じ）
+ * spacing: 間合いの倍率（延長戦で広げる）
  */
-export function buildDuel(creature, strength = 1, envKey = null) {
-  let gap = 0;
+export function buildDuel(creature, strength = 1, envKey = null, opp = {}, spacing = 1) {
+  const other = opp.creature || creature;
+  const la = bodyLength(creature);
+  const lb = bodyLength(other);
+  // 間合い：2 体の平均体長の 15%
+  const gap = Math.max(0.05, 0.15 * ((la + lb) / 2)) * spacing;
   const a = buildWorld(creature, strength, 'duel', envKey, {
     group: -1,
-    place: (size) => {
-      gap = Math.max(0.05, 0.15 * size.length);
-      return -(size.front + gap);
-    },
+    place: (size) => -(size.front + gap),
   });
+  a.arena = { ...a.arena, ...duelArena(Math.max(la, lb), '2d') };
   const mirrored = {
-    ...creature,
-    nodes: creature.nodes.map((n) => ({ ...n, x: -n.x })),
-    joints: creature.joints.map((j) => ({ ...j, lower: -j.upper, upper: -j.lower })),
+    ...other,
+    nodes: other.nodes.map((n) => ({ ...n, x: -n.x })),
+    joints: other.joints.map((j) => ({ ...j, lower: -j.upper, upper: -j.lower })),
   };
-  a.opp = buildWorld(mirrored, strength, null, envKey, {
+  a.opp = buildWorld(mirrored, opp.strength ?? strength, null, envKey, {
     world: a.world,
     ground: a.ground,
     group: -2,

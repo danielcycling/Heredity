@@ -13,6 +13,7 @@
       <button data-screen="editor">① 作る</button>
       <button data-screen="evolve">② 進化させる</button>
       <button data-screen="replay">③ 観る</button>
+      <button data-screen="versus">④ 対戦</button>
     </nav>
     <a class="switch" href="../">2D 版へ</a>
   </header>
@@ -141,9 +142,64 @@
         <span class="sep"></span>
         <label><span class="dot" style="background:#338ced"></span>A <select id="replay-a"></select></label>
         <label><span class="dot" style="background:#e76624"></span>B（比較・対決の相手） <select id="replay-b"></select></label>
+        <button id="replay-fighter" title="A の世代の動きを、④ 対戦の選手として登録する">A を選手に登録</button>
       </div>
       <p id="replay-empty" class="message">まだ進化の記録がありません。「② 進化させる」で開始してください。</p>
       <div class="stage tall"><canvas id="replay-canvas"></canvas></div>
+    </section>
+
+    <!-- ④ 対戦 -->
+    <section id="screen-versus" class="screen">
+      <div class="toolbar">
+        <button id="vs-add-run">今の進化の最高を登録</button>
+        <button id="vs-import">選手ファイルを読み込む</button>
+        <span class="sep"></span>
+        <label>環境 <select id="vs-env"></select></label>
+        <label>1 本の時間（秒） <input id="vs-duration" type="number" min="5" max="60" step="1"></label>
+        <button id="vs-start" class="primary">試合開始</button>
+        <progress id="vs-progress" hidden></progress>
+      </div>
+      <p id="vs-hint" class="muted hint"></p>
+      <div class="split">
+        <div class="col">
+          <div class="card">
+            <div class="toolbar">
+              <button id="vs-play" class="primary">再生</button>
+              <button id="vs-restart">最初から</button>
+              <label>速さ
+                <select id="vs-speed">
+                  <option value="0.25">0.25×</option>
+                  <option value="0.5">0.5×</option>
+                  <option value="1" selected>1×</option>
+                  <option value="2">2×</option>
+                  <option value="4">4×</option>
+                </select>
+              </label>
+              <span id="vs-now" class="muted"></span>
+            </div>
+            <div class="stage"><canvas id="vs-canvas"></canvas></div>
+          </div>
+          <div class="card" id="vs-result"><p class="muted">選手を選んで「試合開始」を押すと、ここに結果が出ます。</p></div>
+        </div>
+        <aside>
+          <div class="card">
+            <h3>選手（チェックした選手が出場）</h3>
+            <div id="vs-roster"></div>
+          </div>
+          <details class="card">
+            <summary>対戦のルール</summary>
+            <ul class="rules">
+              <li>相手の重心を土俵（円）の外へ出す「押し出し」か、相手のコアを地面に着ける「転倒」で勝ち。同時なら引き分け。</li>
+              <li>時間切れは判定：土俵の中心に近い方の勝ち（差がごくわずかなら引き分け）。</li>
+              <li>1 試合は 2 本勝負。2 本目は左右を入れ替える。勝った本数が同じなら延長の 3 本目（間合いを 2 倍に広げ、時間は 1.5 倍）。それでも決まらなければ引き分け。</li>
+              <li>土俵の半径は大きい方の体長 × 2。間合いは 2 体の平均体長の 15%。</li>
+              <li>筋力は選手ごとに育てたときのまま。体格・体重の差に制限はなし。</li>
+              <li>総当たりは 勝ち 3・引き分け 1・負け 0 点。同点なら、同点の選手どうしの直接対決 → 押し出し・転倒で勝った本数。</li>
+              <li>同じ組み合わせ・同じ条件なら、結果は毎回同じ。</li>
+            </ul>
+          </details>
+        </aside>
+      </div>
     </section>
   </main>
 

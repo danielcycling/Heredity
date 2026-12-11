@@ -49,14 +49,48 @@ export class EvalPool {
     return results.flat();
   }
 
+  /**
+   * 対戦の取組をまとめて計算する。bouts: [{ creature, genome, options }]
+   * @returns {Promise<object[]>} 各取組の result()（bouts と同じ順）
+   */
+  async runBouts(bouts) {
+    if (this.fallback || this.workers.length === 0) {
+      const out = [];
+      for (const b of bouts) {
+        out.push(await this.evaluate(b.creature, b.genome, b.options));
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      return out;
+    }
+    // 取組ごとの重さが違うので、少しずつ配る
+    const out = new Array(bouts.length);
+    let next = 0;
+    const CHUNK = 2;
+    const loop = async (worker) => {
+      while (next < bouts.length) {
+        const start = next;
+        next += CHUNK;
+        const slice = bouts.slice(start, start + CHUNK);
+        const res = await this.post(worker, { bouts: slice }, 'results');
+        res.forEach((r, k) => { out[start + k] = r; });
+      }
+    };
+    await Promise.all(this.workers.map(loop));
+    return out;
+  }
+
   run(worker, creature, genomes, options) {
+    return this.post(worker, { creature, genomes, options }, 'fitness');
+  }
+
+  post(worker, payload, field) {
     const jobId = ++jobCounter;
     return new Promise((resolve, reject) => {
       const onMessage = (e) => {
         if (e.data.jobId !== jobId) return;
         cleanup();
         if (e.data.error) reject(new Error(e.data.error));
-        else resolve(e.data.fitness);
+        else resolve(e.data[field]);
       };
       const onError = (e) => {
         cleanup();
@@ -68,7 +102,7 @@ export class EvalPool {
       };
       worker.addEventListener('message', onMessage);
       worker.addEventListener('error', onError);
-      worker.postMessage({ jobId, creature, genomes, options });
+      worker.postMessage({ jobId, ...payload });
     });
   }
 

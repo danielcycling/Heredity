@@ -3,10 +3,12 @@
 import { Editor, esc } from './ui/editor.js';
 import { EvolveScreen } from './ui/evolve.js';
 import { ReplayScreen } from './ui/replay.js';
+import { VersusScreen } from './ui/versus.js';
+import { buildWorld } from './physics/build.js';
 import { SAMPLES, getSample } from './samples.js';
 import { GeneticAlgorithm } from './ga/ga.js';
 import { cleanSimOptions } from './simOptions.js';
-import { motorJoints, emptyCreature, sameBody, validate } from './model/creature.js';
+import { motorJoints, emptyCreature, sameBody, validate, normalize } from './model/creature.js';
 import { EvalPool } from './worker/pool.js';
 import { evaluate } from './physics/simulate.js';
 import { Player } from './ui/player.js';
@@ -160,15 +162,28 @@ const kit = {
   motorCount: (c) => motorJoints(c).length,
   createPool: (size) => new EvalPool(size, { workerUrl: new URL('./worker/evalWorker.js', import.meta.url), evaluate }),
   createPlayer: (canvas, opts) => new Player(canvas, opts),
+  storage,
+  normalize,
+  massOf: (c) => buildWorld(c).bones.reduce((m, b) => m + b.body.getMass(), 0),
 };
 const evolve = new EvolveScreen(document.getElementById('screen-evolve'), app, kit);
 const replay = new ReplayScreen(document.getElementById('screen-replay'), app, kit);
+const versus = new VersusScreen(document.getElementById('screen-versus'), app, kit, (t) => toast(t));
+app.addFighter = (f) => {
+  try {
+    const saved = versus.register(f);
+    toast(`「${saved.name}」を ④ 対戦 の選手に登録しました`);
+  } catch (err) {
+    toast('登録できませんでした：' + err.message);
+  }
+};
 
 // ---- タブ ----
 const screens = {
   editor: { el: editorRoot, onShow: () => editor.draw(), onHide: () => {} },
   evolve: { el: evolve.root, onShow: () => evolve.onShow(), onHide: () => evolve.onHide() },
   replay: { el: replay.root, onShow: () => replay.onShow(), onHide: () => replay.onHide() },
+  versus: { el: versus.root, onShow: () => versus.onShow(), onHide: () => versus.onHide() },
 };
 let current = null;
 function show(name) {

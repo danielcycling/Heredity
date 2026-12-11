@@ -1,0 +1,132 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { boutOutcome, playMatch, playMatches, standings, roundRobinPairs, normalizeFighter, boutJob, JUDGE_MARGIN } from '../src/match.js';
+import { SAMPLES } from '../src/samples.js';
+import { motorJoints, normalize } from '../src/model/creature.js';
+import { evaluate, Simulation } from '../src/physics/simulate.js';
+import { bodyLength } from '../src/physics/build.js';
+import { SAMPLES3D } from '../src/3d/samples3d.js';
+import { motorJoints as mj3, normalize3d } from '../src/3d/creature3d.js';
+import { initPhysics, Simulation3D, evaluate3dSync, bodyLength3d } from '../src/3d/physics3d.js';
+import { randomGenome } from '../src/ga/ga.js';
+import { Rng } from '../src/rng.js';
+
+const fighter = (c, seed, name = c.name, mj = motorJoints) => ({ name, creature: c, genome: randomGenome(mj(c).length, new Rng(seed)), strength: 1 });
+const runSync2d = async (jobs) => jobs.map((j) => evaluate(j.creature, j.genome, j.options));
+
+test('1 本の結果：押し出し・転倒・同時・判定', () => {
+  assert.deepEqual(boutOutcome({ duel: 'win', duelHow: 'out' }), { result: 'win', how: 'out' });
+  assert.deepEqual(boutOutcome({ duel: 'lose', duelHow: 'down' }), { result: 'lose', how: 'down' });
+  assert.deepEqual(boutOutcome({ duel: 'draw' }), { result: 'draw', how: 'both' });
+  assert.deepEqual(boutOutcome({ duel: null, duelEdge: 0.3 }), { result: 'win', how: 'judge' });
+  assert.deepEqual(boutOutcome({ duel: null, duelEdge: -0.3 }), { result: 'lose', how: 'judge' });
+  assert.deepEqual(boutOutcome({ duel: null, duelEdge: JUDGE_MARGIN / 2 }), { result: 'draw', how: 'draw' });
+  assert.equal(boutOutcome({ exploded: true, duel: 'win' }).result, 'draw');
+});
+
+test('2 本勝負：左右を入れ替え、1 勝 1 敗なら延長の 3 本目（間合いを広げ、時間 1.5 倍）', async () => {
+  const a = { name: 'a' };
+  const b = { name: 'b' };
+  const seen = [];
+  // いつも左が押し出しで勝つ → 1 勝 1 敗 → 3 本目は青が左なので青の勝ち
+  const fake = async (jobs) => jobs.map((j) => (seen.push(j), { duel: 'win', duelHow: 'out', steps: 60 }));
+  const r = await playMatch(a, b, { duration: 10 }, fake);
+  assert.equal(r.bouts.length, 3);
+  assert.deepEqual(r.bouts.map((x) => x.left), ['a', 'b', 'a']);
+  assert.deepEqual(r.bouts.map((x) => x.winner), ['a', 'b', 'a']);
+  assert.equal(seen[2].options.spacing, 2);
+  assert.equal(seen[2].options.duration, 15);
+  assert.equal(r.winner, 'a');
+  // 2 本とも同じ側が勝てば延長なし
+  // 1 本目は左（青）の勝ち、2 本目は左（赤）の負け → 青の 2 勝
+  const r2 = await playMatch(a, b, {}, async (jobs) => jobs.map((_, k) => ({ duel: k === 0 ? 'win' : 'lose', duelHow: 'down', steps: 1 })));
+  assert.equal(r2.bouts.length, 2);
+  assert.equal(r2.winner, 'a');
+  // 延長も引き分けなら引き分け
+  const r3 = await playMatch(a, b, {}, async (jobs) => jobs.map(() => ({ duel: null, duelEdge: 0, steps: 600 })));
+  assert.equal(r3.bouts.length, 3);
+  assert.equal(r3.winner, null);
+});
+
+test('取組は左の選手の体・筋力と、右の選手の体・遺伝子・筋力で組む', () => {
+  const L = { creature: { id: 'L' }, genome: [1], strength: 0.5 };
+  const R = { creature: { id: 'R' }, genome: [2], strength: 2 };
+  const j = boutJob(L, R, { env: 'water', duration: 7, spacing: 2 });
+  assert.equal(j.creature, L.creature);
+  assert.deepEqual(j.options, { objective: 'duel', duration: 7, env: 'water', spacing: 2, strength: 0.5, opponent: [2], oppCreature: R.creature, oppStrength: 2 });
+});
+
+test('順位表：勝ち点 → 直接対決 → きれいな勝ち', () => {
+  const fs = ['A', 'B', 'C'].map((name) => ({ name }));
+  const win = (w, how = 'out') => ({ winner: w, bouts: [{ winner: w, how }] });
+  const matches = [
+    { i: 0, j: 1, result: win('b') }, // B > A
+    { i: 0, j: 2, result: win('a', 'judge') }, // A > C（判定）
+    { i: 1, j: 2, result: win('b') }, // C > B
+  ];
+  // 3 人とも 3 点の 3 すくみ。直接対決も同じなので、きれいな勝ち（B・C は 1、A は判定勝ちのみ）→ 名前
+  const rows = standings(fs, matches);
+  assert.deepEqual(rows.map((r) => r.points), [3, 3, 3]);
+  assert.deepEqual(rows.map((r) => r.name), ['B', 'C', 'A']);
+  const two = standings(fs.slice(0, 2), [{ i: 0, j: 1, result: { winner: null, bouts: [] } }]);
+  assert.deepEqual(two.map((r) => [r.points, r.rank]), [[1, 1], [1, 1]]);
+  assert.equal(roundRobinPairs(4).length, 6);
+});
+
+test('選手データの確認：遺伝子が体と合わなければ例外', () => {
+  const kit = { normalize, motorCount: (c) => motorJoints(c).length, dim: '2d' };
+  const f = fighter(SAMPLES[0], 1);
+  const ok = normalizeFighter({ ...f, strength: 1.5, objective: 'jump' }, kit);
+  assert.equal(ok.strength, 1.5);
+  assert.equal(ok.objective, 'jump');
+  assert.throws(() => normalizeFighter({ ...f, genome: f.genome.slice(1) }, kit), /遺伝子/);
+  assert.throws(() => normalizeFighter({ ...f, genome: f.genome.map(() => NaN) }, kit), /遺伝子/);
+});
+
+test('違う体どうしで対決できる（2D）：土俵は大きい方の体長 × 2、重ならずに置く', async () => {
+  const a = fighter(SAMPLES[0], 1);
+  const b = fighter(SAMPLES[2], 2);
+  const s = new Simulation(a.creature, a.genome, boutJob(a, b, { env: 'normal', duration: 3 }).options);
+  assert.ok(Math.abs(s.built.arena.ring - Math.max(1.5, 2 * Math.max(bodyLength(a.creature), bodyLength(b.creature)))) < 1e-9);
+  const xsA = s.built.bones.map((x) => x.body.getPosition().x);
+  const xsB = s.built.opp.bones.map((x) => x.body.getPosition().x);
+  assert.ok(Math.max(...xsA) < Math.min(...xsB));
+  assert.equal(s.oppGenes.length, motorJoints(b.creature).length);
+  const ms = await playMatches([a, b, fighter(SAMPLES[1], 3)], roundRobinPairs(3), { duration: 3 }, runSync2d);
+  assert.equal(ms.length, 3);
+  for (const m of ms) assert.ok(m.result.bouts.length >= 2);
+  // 同じ条件なら同じ結果
+  const again = await playMatches([a, b, fighter(SAMPLES[1], 3)], roundRobinPairs(3), { duration: 3 }, runSync2d);
+  assert.deepEqual(again.map((m) => m.result), ms.map((m) => m.result));
+});
+
+test('違う体どうしで対決できる（3D）', async () => {
+  await initPhysics();
+  const a = fighter(SAMPLES3D[0], 1, 'q', mj3);
+  const b = fighter(SAMPLES3D[3], 2, 'h', mj3);
+  const s = new Simulation3D(a.creature, a.genome, boutJob(a, b, { env: 'normal', duration: 2 }).options);
+  assert.ok(Math.abs(s.built.arena.ring - Math.max(1.5, 2 * Math.max(bodyLength3d(a.creature), bodyLength3d(b.creature)))) < 1e-9);
+  const ca = s.centerOfMass();
+  const cb = s.centerOfMass(s.built.opp.bodyList);
+  assert.ok(ca.x < 0 && cb.x > 0);
+  s.dispose();
+  const r = await playMatch(a, b, { duration: 2 }, async (jobs) => jobs.map((j) => evaluate3dSync(j.creature, j.genome, j.options)));
+  assert.ok(r.bouts.length >= 2);
+  const kit = { normalize: normalize3d, motorCount: (c) => mj3(c).length, dim: '3d' };
+  assert.equal(normalizeFighter(a, kit).genome.length, a.genome.length);
+});
+
+test('順位表：勝ち点が同じ 2 人は、きれいな勝ちの数より直接対決が先', () => {
+  const fs = ['A', 'B', 'C', 'D'].map((name) => ({ name }));
+  const w = (x, how) => ({ winner: x, bouts: [{ winner: x, how }] });
+  const rows = standings(fs, [
+    { i: 0, j: 1, result: w('b', 'judge') }, // B > A（判定）
+    { i: 0, j: 2, result: w('a', 'out') }, // A > C
+    { i: 0, j: 3, result: w('a', 'out') }, // A > D
+    { i: 1, j: 2, result: w('b', 'out') }, // C > B
+    { i: 1, j: 3, result: w('a', 'judge') }, // B > D（判定）
+    { i: 2, j: 3, result: { winner: null, bouts: [] } },
+  ]);
+  // A・B は 6 点。きれいな勝ちは A が多いが、直接対決で B が上
+  assert.deepEqual(rows.map((r) => [r.name, r.points, r.rank]), [['B', 6, 1], ['A', 6, 2], ['C', 4, 3], ['D', 1, 4]]);
+});

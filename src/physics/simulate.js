@@ -25,7 +25,8 @@ export class Simulation {
     this.genome = genome;
     this.duel = this.options.objective === 'duel';
     this.built = this.duel
-      ? buildDuel(creature, this.options.strength, this.options.env)
+      ? buildDuel(creature, this.options.strength, this.options.env,
+        { creature: this.options.oppCreature, strength: this.options.oppStrength }, this.options.spacing || 1)
       : buildWorld(creature, this.options.strength, this.options.objective, this.options.env);
     this.totalSteps = Math.round(this.options.duration / PHYSICS.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
@@ -38,8 +39,9 @@ export class Simulation {
     // 対決の相手の遺伝子（指定がなければ自分と同じ）
     if (this.duel) {
       const opp = this.options.opponent || genome;
-      if (opp.length !== genome.length) throw new Error('相手の遺伝子の長さが合いません');
-      this.oppGenes = split(opp);
+      const om = this.built.opp.motors;
+      if (opp.length !== om.length * GENES_PER_JOINT) throw new Error('相手の遺伝子の長さが合いません');
+      this.oppGenes = om.map((_, i) => opp.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
     }
     this.stepCount = 0;
     this.coreAngle0 = this.built.core.getAngle();
@@ -265,6 +267,8 @@ export class Simulation {
       dropped: this.dropped,
       exploded: this.exploded,
       duel: this.duel ? this.tracker.duelResult : undefined,
+      duelHow: this.duel ? this.tracker.duelHow : undefined,
+      duelEdge: this.duel ? this.tracker.duelEdge : undefined,
     };
   }
 }
