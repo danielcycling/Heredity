@@ -39,6 +39,7 @@ export class Simulation {
     this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps, this.built.arena);
     this.done = false;
     this.coreTouched = false;
+    this.fell = false;
     this.exploded = false;
     this.distance = 0;
     this.fitness = 0;
@@ -92,6 +93,13 @@ export class Simulation {
     const com = this.centerOfMass();
     this.distance = com.x - this.startX;
     this.tracker.update(com, this.env());
+    // 溝や平均台から落ちたら終わり
+    const fb = this.built.arena && this.built.arena.fallBelow;
+    if (fb != null && com.y < fb) {
+      this.fell = true;
+      this.finish();
+      return false;
+    }
     if (this.coreTouchesGround()) {
       this.coreTouched = true;
       this.finish();
@@ -174,6 +182,7 @@ export class Simulation {
       score: this.score,
       steps: this.stepCount,
       coreTouched: this.coreTouched,
+      fell: this.fell,
       exploded: this.exploded,
     };
   }

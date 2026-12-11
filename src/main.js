@@ -152,6 +152,7 @@ document.getElementById('btn-import').onclick = async () => {
 
 // ---- 進化・観察 ----
 const kit = {
+  dim: '2d',
   validate,
   sameBody,
   motorCount: (c) => motorJoints(c).length,

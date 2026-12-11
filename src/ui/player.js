@@ -39,7 +39,7 @@ export class Player {
     if (this.sims[0]) {
       const c = this.sims[0].centerOfMass();
       this.camera.x = c.x;
-      this.camera.y = 0;
+      this.camera.y = Math.max(0, c.y - 2);
     }
     this.draw();
     this.onUpdate(this);
@@ -127,7 +127,7 @@ export class Player {
     for (let i = 0; i < this.sims.length; i++) {
       const s = this.sims[i];
       const e = this.entries[i];
-      const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : ''].filter(Boolean).join('・');
+      const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : ''].filter(Boolean).join('・');
       ctx.fillStyle = e.color || COLORS.core;
       ctx.fillRect(8 * view.dpr, y + 3 * view.dpr, 10 * view.dpr, 10 * view.dpr);
       ctx.fillStyle = '#efefef';

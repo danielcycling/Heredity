@@ -145,24 +145,29 @@ export function drawArena(ctx, view, built, opts = {}) {
   if (!built.arena) return;
   ctx.save();
   if (opts.statics !== false) {
-    // 地形（地面と同じ色）
-    ctx.fillStyle = COLORS.ground;
-    ctx.strokeStyle = COLORS.groundLine;
-    ctx.lineWidth = 2 * dpr;
-    for (const t of built.arena.terrain) {
-      const x = view.sx(t.x - t.w / 2);
-      const y = view.sy(t.y + t.h / 2);
-      ctx.fillRect(x, y, t.w * s, t.h * s);
-      ctx.beginPath();
-      ctx.moveTo(x, y + t.h * s);
-      ctx.lineTo(x, y);
-      ctx.lineTo(x + t.w * s, y);
-      ctx.stroke();
-    }
-    ctx.fillStyle = COLORS.fixture;
-    for (const f of built.fixtures) {
-      ctx.fillRect(view.sx(f.x - f.w / 2), view.sy(f.y + f.h / 2), f.w * s, f.h * s);
-    }
+    // 地形（地面と同じ色、上面に線）と動かない物
+    const rect = (o, fill, edge) => {
+      ctx.save();
+      ctx.translate(view.sx(o.x), view.sy(o.y));
+      ctx.rotate(-(o.angle || 0));
+      const w = o.w * s;
+      const h = o.h * s;
+      ctx.fillStyle = fill;
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      if (edge) {
+        ctx.strokeStyle = edge;
+        ctx.lineWidth = 2 * dpr;
+        ctx.beginPath();
+        ctx.moveTo(-w / 2, h / 2);
+        ctx.lineTo(-w / 2, -h / 2);
+        ctx.lineTo(w / 2, -h / 2);
+        ctx.lineTo(w / 2, h / 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+    for (const t of built.arena.terrain) rect(t, COLORS.ground, COLORS.groundLine);
+    for (const f of built.fixtures) rect(f, COLORS.fixture);
   }
   ctx.globalAlpha = opts.alpha ?? 1;
   for (const p of built.props) {

@@ -1,0 +1,81 @@
+// 目標の説明用の小さな図（SVG）。標準的な大きさの四つ足を仮に置いて、地形や物を描く。
+
+import { arenaFor } from '../arena.js';
+import { OBJECTIVES } from '../objectives.js';
+
+const SIZE = { front: 0.5, length: 1, height: 0.8, width: 0.5 };
+
+const C = {
+  ground: '#2a3038',
+  line: '#5a6470',
+  fixture: '#4a525c',
+  prop: '#e5b93b',
+  body: '#338ced',
+  leg: '#c9d1d9',
+  arrow: '#0aac23',
+};
+
+const f = (v) => Number(v.toFixed(3));
+
+function rect(o, fill, extra = '') {
+  const deg = ((o.angle || 0) * 180) / Math.PI;
+  return `<rect x="${f(-o.w / 2)}" y="${f(-o.h / 2)}" width="${f(o.w)}" height="${f(o.h)}" fill="${fill}" ${extra}
+    transform="translate(${f(o.x)} ${f(o.y)}) rotate(${f(deg)})"/>`;
+}
+
+function creature(base) {
+  const y = base + 0.6;
+  const legs = [-0.45, -0.3, 0.3, 0.45]
+    .map((x, i) => `<line x1="${x}" y1="${f(y)}" x2="${x + (i % 2 ? 0.08 : -0.08)}" y2="${f(base)}" stroke="${C.leg}" stroke-width="0.07" stroke-linecap="round"/>`)
+    .join('');
+  return `${legs}<line x1="-0.5" y1="${f(y)}" x2="0.5" y2="${f(y)}" stroke="${C.body}" stroke-width="0.16" stroke-linecap="round"/>`;
+}
+
+function arrow(x1, y1, x2, y2) {
+  const a = Math.atan2(y2 - y1, x2 - x1);
+  const h = 0.18;
+  const p = (da) => `${f(x2 - h * Math.cos(a + da))},${f(y2 - h * Math.sin(a + da))}`;
+  return `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${C.arrow}" stroke-width="0.05"/>
+    <polygon points="${f(x2)},${f(y2)} ${p(0.45)} ${p(-0.45)}" fill="${C.arrow}"/>`;
+}
+
+/** 目標の図の SVG 文字列 */
+export function goalDiagram(objective) {
+  const arena = arenaFor(objective, SIZE, '2d');
+  const base = (arena && arena.base) || 0;
+  // 高台のコースでも全体が入るよう、縦横比 8:3 のまま広げる
+  const y1 = Math.max(2.75, base + 1.6);
+  const span = Math.max(8, ((y1 + 0.25) * 8) / 3);
+  const VIEW = { x0: -1, x1: span - 1, y0: -0.25, y1 };
+  const parts = [];
+  // 地面（高台のコースでは溝の底）
+  parts.push(`<rect x="${VIEW.x0}" y="-1" width="${VIEW.x1 - VIEW.x0}" height="1" fill="${C.ground}"/>`);
+  parts.push(`<line x1="${VIEW.x0}" y1="0" x2="${VIEW.x1}" y2="0" stroke="${C.line}" stroke-width="0.03"/>`);
+  if (arena) {
+    for (const t of arena.terrain) {
+      if (t.x - t.w / 2 > VIEW.x1 + 2 || t.x + t.w / 2 < VIEW.x0 - 2) continue;
+      parts.push(rect(t, C.ground, `stroke="${C.line}" stroke-width="0.03"`));
+    }
+    for (const o of arena.fixtures) parts.push(rect(o, C.fixture, `stroke="${C.leg}" stroke-width="0.03"${o.glass ? ' opacity="0.7"' : ''}`));
+    for (const p of arena.props) {
+      parts.push(p.kind === 'ball'
+        ? `<circle cx="${f(p.x)}" cy="${f(p.y)}" r="${f(p.r)}" fill="${C.prop}"/>`
+        : rect(p, C.prop));
+    }
+  }
+  parts.push(creature(base));
+  // 何を競うかの矢印
+  const y = base + 1.1;
+  switch (objective) {
+    case 'roam': parts.push(arrow(0, y, 1.6, y), arrow(0, y, -0.9, y)); break;
+    case 'jump': parts.push(arrow(0, base + 1, 0, base + 2.2)); break;
+    case 'stand': parts.push(arrow(0.8, base + 0.2, 0.8, base + 1.6)); break;
+    case 'topple': parts.push(arrow(arena.props[0].x, arena.props[0].y + 0.5, arena.props[0].x + 0.6, 0.25)); break;
+    case 'soccer': parts.push(arrow(arena.props[0].x, arena.props[0].y + 0.5, arena.props[0].x + 2, arena.props[0].y + 0.5)); break;
+    default: parts.push(arrow(0.8, y, 2.6, y));
+  }
+  const W = VIEW.x1 - VIEW.x0;
+  const H = VIEW.y1 - VIEW.y0;
+  return `<svg class="goal-diagram" viewBox="0 0 ${W} ${H}" role="img" aria-label="${OBJECTIVES[objective].label}の図">
+    <g transform="translate(${-VIEW.x0} ${VIEW.y1}) scale(1 -1)">${parts.join('')}</g></svg>`;
+}

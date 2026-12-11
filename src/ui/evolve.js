@@ -1,7 +1,8 @@
 // 進化画面：GA を回し、世代・最高記録・平均とグラフを表示する。
 
 import { GA_DEFAULTS, SIM_DEFAULTS, STRENGTH_RANGE, defaultWorkerCount } from '../config.js';
-import { OBJECTIVES, OBJECTIVE_KEYS, objectiveOf, unitOf } from '../objectives.js';
+import { OBJECTIVES, GROUPS, objectiveOf, objectivesFor, unitOf } from '../objectives.js';
+import { goalDiagram } from './goalDiagram.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
 import { FitnessChart } from './chart.js';
 
@@ -82,9 +83,12 @@ export class EvolveScreen {
   renderGoal() {
     const box = this.$('#evo-goal');
     const r = STRENGTH_RANGE;
+    const available = objectivesFor(this.kit.dim || '2d');
+    if (!available.includes(this.settings.objective)) this.settings.objective = available[0];
     box.innerHTML = `
-      <label>目標<select id="goal-objective">${[['体の動き', false], ['物・地形あり', true]].map(([g, arena]) =>
-        `<optgroup label="${g}">${OBJECTIVE_KEYS.filter((k) => !!OBJECTIVES[k].arena === arena).map((k) => `<option value="${k}">${OBJECTIVES[k].label}</option>`).join('')}</optgroup>`).join('')}</select></label>
+      <label>目標<select id="goal-objective">${GROUPS.map((g) =>
+        `<optgroup label="${g.label}">${available.filter((k) => OBJECTIVES[k].group === g.key).map((k) => `<option value="${k}">${OBJECTIVES[k].label}</option>`).join('')}</optgroup>`).join('')}</select></label>
+      <div id="goal-diagram"></div>
       <p class="muted hint" id="goal-help"></p>
       <label>筋力<input type="range" id="goal-strength" min="${r.min}" max="${r.max}" step="${r.step}"><span class="range-val" id="goal-strength-val"></span></label>
       <p class="muted hint">モーターの最大トルクの倍率。弱いと地をはうように、強いと跳ねるように進化しやすくなります。</p>
@@ -95,6 +99,7 @@ export class EvolveScreen {
     rng.value = this.settings.strength;
     const update = () => {
       this.$('#goal-help').textContent = OBJECTIVES[this.settings.objective].help;
+      this.$('#goal-diagram').innerHTML = goalDiagram(this.settings.objective);
       this.$('#goal-strength-val').textContent = `×${this.settings.strength.toFixed(2)}`;
       this.refresh();
     };

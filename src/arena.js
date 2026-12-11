@@ -1,11 +1,17 @@
-// 目標によっては、地形や物を置く（箱落とし・ボール運び・階段のぼり）。2D/3D 共通。
+// 目標によっては、地形や物を置く。2D/3D 共通。
 // 置き場所と大きさは生き物の大きさに合わせて決める（小さい生き物にも大きい生き物にも同じ難しさに）。
 //
 // 単位は m、y は上向き。位置はどれも中心、大きさ w(x)・h(y)・d(z) は全長。2D では z と d を使わない。
+// angle があれば z 軸まわりの回転（rad）。
 //   terrain : 動かない地形。コアが触れたら「接地」とみなす
-//   fixtures: 動かない台（地面ではない）
+//   fixtures: 動かない物（地面ではない）。glass: true は 3D で半透明に描く（天井など）
 //   props   : 動く物 { kind: 'box' | 'ball', ..., density, damping? }。得点に使う物は props[0]
 //             damping は転がり抵抗の代わり（どこまでも転がっていかないように）
+//   base    : 生き物を置く高さ（高台から始まるコース）。既定 0
+//   fallBelow: 重心がこれより下がったら「落下」で試行終了（溝・平均台）
+//   boxFallY: 箱落としで、箱の中心がこれより下がったら落ちた
+
+import { Rng } from './rng.js';
 
 /** 配置済みの節点の座標（物理座標）から大きさを測る */
 export function measure(points) {
@@ -32,9 +38,136 @@ export function measure(points) {
 
 const DEPTH = 40; // 3D の地形の奥行き
 
-/** 目標に合わせた配置。何も置かない目標なら null */
-export function arenaFor(objective, size) {
+/** 地面(y=0)から top までの箱（地形用） */
+const block = (x0, x1, top, extra = {}) => ({ x: (x0 + x1) / 2, y: top / 2, w: x1 - x0, h: top, d: DEPTH, ...extra });
+
+/** 折れ線（坂）を、下に厚みのある板の並びにする */
+function ramp(points, thick) {
+  const out = [];
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+    // 上面が a-b に来るように、法線の逆向きへ厚みの半分ずらす。つなぎ目に隙間ができないよう少し長く
+    const nx = -Math.sin(angle);
+    const ny = Math.cos(angle);
+    out.push({
+      x: (a.x + b.x) / 2 - (nx * thick) / 2,
+      y: (a.y + b.y) / 2 - (ny * thick) / 2,
+      w: len + thick * 0.2,
+      h: thick,
+      d: DEPTH,
+      angle,
+    });
+  }
+  return out;
+}
+
+const empty = () => ({ terrain: [], fixtures: [], props: [] });
+
+/**
+ * 目標に合わせた配置。何も置かない目標なら null
+ * size: measure() の結果（地面に置いたときの座標で測る）。dim: '2d' | '3d'
+ */
+export function arenaFor(objective, size, dim = '2d') {
   const { front, length: L, height: H, width: W } = size;
+  const ahead = front + Math.max(0.5, 0.8 * L); // コースの始まり
+  if (objective === 'hurdles') {
+    // 一定間隔のハードル（動かない板）
+    const a = empty();
+    const h = Math.max(0.03, 0.3 * H);
+    const t = Math.max(0.02, 0.05 * H);
+    const gap = Math.max(0.8, 2 * L);
+    for (let i = 0; i < 30; i++) a.fixtures.push({ x: ahead + gap * i, y: h / 2, w: t, h, d: DEPTH });
+    return a;
+  }
+  if (objective === 'ceiling') {
+    // 低い天井。かがむか這うかしないと進めない
+    const a = empty();
+    const hc = Math.max(0.05, 0.6 * H);
+    const t = Math.max(0.05, 0.1 * H);
+    a.fixtures.push({ x: ahead + 100, y: hc + t / 2, w: 200, h: t, d: DEPTH, glass: true });
+    return a;
+  }
+  if (objective === 'gaps') {
+    // 高台の上のコース。だんだん広くなる溝がある。溝に落ちたら終わり
+    const a = empty();
+    const base = Math.max(0.3, H);
+    a.base = base;
+    a.fallBelow = base - 0.5 * H;
+    const plat = Math.max(0.6, 1.5 * L);
+    let x = ahead;
+    a.terrain.push(block(-200, x, base));
+    for (let i = 0; i < 20; i++) {
+      x += Math.max(0.05, (0.15 + 0.08 * i) * L); // 溝
+      const x1 = x + (i === 19 ? 300 : plat);
+      a.terrain.push(block(x, x1, base));
+      x = x1;
+    }
+    return a;
+  }
+  if (objective === 'slope') {
+    // 5° ずつ急になる上り坂（40° まで）
+    const a = empty();
+    const seg = Math.max(1.5, 3 * L);
+    const pts = [{ x: ahead - seg, y: 0 }, { x: ahead, y: 0 }];
+    for (let deg = 5; deg <= 40; deg += 5) {
+      const len = deg === 40 ? 100 : seg;
+      const r = (deg * Math.PI) / 180;
+      const p = pts[pts.length - 1];
+      pts.push({ x: p.x + len * Math.cos(r), y: p.y + len * Math.sin(r) });
+    }
+    a.terrain = ramp(pts.slice(1), Math.max(0.5, H));
+    return a;
+  }
+  if (objective === 'bumpy') {
+    // 石が散らばったでこぼこ道（配置は毎回同じ）
+    const a = empty();
+    const rng = new Rng(20250101);
+    let x = front + Math.max(0.2, 0.3 * L);
+    const end = x + 40;
+    while (x < end) {
+      const rocks = dim === '3d' ? 1 + rng.int(3) : 1;
+      for (let k = 0; k < rocks; k++) {
+        const s = rng.range(0.15, 0.5) * H;
+        const rock = { x, y: 0, w: s * rng.range(0.8, 1.6), h: s, d: DEPTH, angle: rng.range(-0.4, 0.4) };
+        if (dim === '3d') {
+          rock.d = s * rng.range(0.8, 2);
+          rock.z = rng.range(-1, 1) * Math.max(0.3, W);
+        }
+        a.terrain.push(rock);
+      }
+      x += Math.max(0.12, 0.4 * L) * rng.range(0.6, 1.4);
+    }
+    return a;
+  }
+  if (objective === 'beam') {
+    // 高台から細い平均台を渡る。落ちたら終わり（3D 向け）
+    const a = empty();
+    const base = Math.max(0.3, H);
+    a.base = base;
+    a.fallBelow = base - 0.5 * H;
+    const x0 = front + Math.max(0.3, 0.5 * L);
+    a.terrain.push(block(-200, x0, base));
+    a.terrain.push({ ...block(x0, x0 + 200, base), d: Math.max(0.06, 0.6 * W) });
+    return a;
+  }
+  if (objective === 'dropoff') {
+    // 高台から下り階段をおりる
+    const a = empty();
+    const n = 8;
+    const rise = Math.max(0.05, 0.4 * H);
+    const base = rise * n;
+    a.base = base;
+    const tread = Math.max(0.4, L);
+    let x = front + Math.max(0.3, 0.5 * L);
+    a.terrain.push(block(-200, x, base));
+    for (let i = 1; i < n; i++) {
+      a.terrain.push(block(x, x + tread, base - rise * i));
+      x += tread;
+    }
+    return a;
+  }
   if (objective === 'topple') {
     // 前方に台、その上に箱。箱を台から落とす
     const gap = Math.max(1, 2 * L);
@@ -47,7 +180,7 @@ export function arenaFor(objective, size) {
       terrain: [],
       fixtures: [{ x, y: ph / 2, w: pw, h: ph, d: pd }],
       props: [{ kind: 'box', x, y: ph + s / 2 + 0.001, w: s, h: s, d: pd, density: 0.3 }],
-      fallY: ph, // 箱の中心がこれより下になったら落ちた
+      boxFallY: ph,
     };
   }
   if (objective === 'soccer') {

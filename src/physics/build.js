@@ -33,6 +33,9 @@ export function buildWorld(creature, strength = 1, objective = null) {
   const nodes = nodeMap(creature);
   const offset = spawnOffset(creature);
   const toWorld = (n) => Vec2(n.x * SCALE + offset.x, -n.y * SCALE + offset.y);
+  // 目標の地形や物。地面に置いたときの大きさで決め、高台から始まるコースなら体を持ち上げる
+  const arena = arenaFor(objective, measure(creature.nodes.map((n) => toWorld(n))), '2d');
+  if (arena && arena.base) offset.y += arena.base;
 
   const bodies = new Map();
   const bones = [];
@@ -93,16 +96,15 @@ export function buildWorld(creature, strength = 1, objective = null) {
     });
   }
 
-  const arena = arenaFor(objective, measure(creature.nodes.map((n) => toWorld(n))));
   const fixtures = [];
   const props = [];
   if (arena) {
     // 地形は地面と同じ剛体に付ける（コアが触れたら接地）
     for (const t of arena.terrain) {
-      ground.createFixture({ shape: new Box(t.w / 2, t.h / 2, Vec2(t.x, t.y), 0), friction: PHYSICS.groundFriction });
+      ground.createFixture({ shape: new Box(t.w / 2, t.h / 2, Vec2(t.x, t.y), t.angle || 0), friction: PHYSICS.groundFriction });
     }
     for (const f of arena.fixtures) {
-      const body = world.createBody({ type: 'static', position: Vec2(f.x, f.y) });
+      const body = world.createBody({ type: 'static', position: Vec2(f.x, f.y), angle: f.angle || 0 });
       body.createFixture({ shape: new Box(f.w / 2, f.h / 2), friction: PHYSICS.friction });
       fixtures.push({ ...f });
     }

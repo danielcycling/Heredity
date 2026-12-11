@@ -102,6 +102,9 @@ export function buildWorld3d(creature, strength = 1, objective = null) {
   const nodes = nodeMap(creature);
   const off = spawnOffset3d(creature);
   const toWorld = (n) => ({ x: n.x + off.x, y: n.y + off.y, z: n.z + off.z });
+  // 目標の地形や物。地面に置いたときの大きさで決め、高台から始まるコースなら体を持ち上げる
+  const arena = arenaFor(objective, measure(creature.nodes.map((n) => toWorld(n))), '3d');
+  if (arena && arena.base) off.y += arena.base;
 
   // 骨ごとの形
   const shapes = creature.bones.map((b) => {
@@ -199,13 +202,15 @@ export function buildWorld3d(creature, strength = 1, objective = null) {
   }
 
   // 目標に応じた地形と物。どれも地面と同じ衝突グループ（生き物ともぶつかる）
-  const arena = arenaFor(objective, measure(creature.nodes.map((n) => toWorld(n))));
   const groundColliders = [ground];
   const fixtures = [];
   const props = [];
   if (arena) {
     const fixed = (o, friction) => {
-      const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(o.x, o.y, 0));
+      const a = (o.angle || 0) / 2;
+      const body = world.createRigidBody(
+        RAPIER.RigidBodyDesc.fixed().setTranslation(o.x, o.y, o.z || 0).setRotation({ x: 0, y: 0, z: Math.sin(a), w: Math.cos(a) }),
+      );
       return world.createCollider(
         RAPIER.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2).setFriction(friction).setCollisionGroups(GROUP_GROUND),
         body,
@@ -317,6 +322,7 @@ export class Simulation3D {
     this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps, this.built.arena);
     this.done = false;
     this.coreTouched = false;
+    this.fell = false;
     this.exploded = false;
     this.distance = 0;
     this.fitness = 0;
@@ -368,6 +374,13 @@ export class Simulation3D {
     const com = this.centerOfMass();
     this.distance = com.x - this.startX;
     this.tracker.update(com, this.env());
+    // 溝や平均台から落ちたら終わり
+    const fb = this.built.arena && this.built.arena.fallBelow;
+    if (fb != null && com.y < fb) {
+      this.fell = true;
+      this.finish();
+      return false;
+    }
     if (this.coreTouchesGround()) {
       this.coreTouched = true;
       this.finish();
@@ -414,14 +427,16 @@ export class Simulation3D {
   coreTouchesGround() {
     const { world, core, groundColliders } = this.built;
     let touched = false;
-    for (const g of groundColliders) {
-      world.contactPair(core.collider, g, (manifold) => {
+    // コアと接触の可能性があるものだけ調べる（地形が多いとき速い）
+    if (!this.groundHandles) this.groundHandles = new Set(groundColliders.map((c) => c.handle));
+    world.contactPairsWith(core.collider, (other) => {
+      if (touched || !this.groundHandles.has(other.handle)) return;
+      world.contactPair(core.collider, other, (manifold) => {
         for (let i = 0; i < manifold.numContacts(); i++) {
           if (manifold.contactDist(i) < P.touchDistance) touched = true;
         }
       });
-      if (touched) break;
-    }
+    });
     return touched;
   }
 
@@ -448,6 +463,7 @@ export class Simulation3D {
       score: this.score,
       steps: this.stepCount,
       coreTouched: this.coreTouched,
+      fell: this.fell,
       exploded: this.exploded,
     };
   }

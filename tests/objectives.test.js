@@ -1,6 +1,6 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { ScoreTracker, objectiveOf, OBJECTIVE_KEYS } from '../src/objectives.js';
+import { ScoreTracker, objectiveOf, objectivesFor, OBJECTIVE_KEYS } from '../src/objectives.js';
 import { arenaFor } from '../src/arena.js';
 import { SAMPLES } from '../src/samples.js';
 import { motorJoints } from '../src/model/creature.js';
@@ -87,7 +87,7 @@ test('弱い筋力ではジャンプが低くなる（2D 四つ足、同じ遺�
 });
 
 test('箱落とし：近づいた度合いで 0〜10 点、落とせば 10〜20 点（早いほど高い）', () => {
-  const arena = { fallY: 1 };
+  const arena = { boxFallY: 1 };
   const t = new ScoreTracker('topple', { x: 0, y: 0.5 }, 100, arena);
   t.update({ x: 0, y: 0.5 }, { props: [{ x: 3, y: 1.2 }], reach: 2 });
   assert.equal(t.score, 0);
@@ -156,4 +156,82 @@ test('階段：じっとしている生き物は段差にかからず、得点�
   const g = Array(motorJoints(q).length * 3).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0));
   const r = evaluate(q, g, { objective: 'stairs', duration: 2 });
   assert.ok(Math.abs(r.fitness) < 0.1 && !r.coreTouched, JSON.stringify(r));
+});
+
+const SIZE = { front: 0.5, length: 1, height: 0.8, width: 0.5 };
+
+test('地形の目標はどれも配置を作れて、コースは体の前から始まる', () => {
+  for (const k of ['hurdles', 'ceiling', 'gaps', 'slope', 'bumpy', 'beam', 'dropoff']) {
+    for (const dim of ['2d', '3d']) {
+      const a = arenaFor(k, SIZE, dim);
+      assert.ok(a, k);
+      const items = [...a.terrain, ...a.fixtures];
+      assert.ok(items.length > 0, k);
+      for (const o of items) assert.ok([o.x, o.y, o.w, o.h, o.d].every(Number.isFinite), k);
+    }
+  }
+  // ハードルと天井は体より前
+  assert.ok(arenaFor('hurdles', SIZE).fixtures.every((f) => f.x > SIZE.front));
+  const ceil = arenaFor('ceiling', SIZE).fixtures[0];
+  assert.ok(ceil.x - ceil.w / 2 > SIZE.front && ceil.y - ceil.h / 2 < SIZE.height);
+  // 溝はだんだん広くなる
+  const g = arenaFor('gaps', SIZE).terrain;
+  const widths = g.slice(1).map((t, i) => t.x - t.w / 2 - (g[i].x + g[i].w / 2));
+  for (let i = 1; i < widths.length; i++) assert.ok(widths[i] > widths[i - 1]);
+  // 下り段差は低くなっていく
+  const d = arenaFor('dropoff', SIZE).terrain;
+  for (let i = 1; i < d.length; i++) assert.ok(d[i].h < d[i - 1].h);
+  // でこぼこ道は毎回同じ
+  assert.deepEqual(arenaFor('bumpy', SIZE, '3d'), arenaFor('bumpy', SIZE, '3d'));
+});
+
+test('坂の板は上面がつながっていて、だんだん急になる', () => {
+  const t = arenaFor('slope', SIZE).terrain;
+  for (let i = 1; i < t.length; i++) assert.ok(t[i].angle > t[i - 1].angle);
+  const top = (o, side) => ({
+    x: o.x + side * (o.w / 2) * Math.cos(o.angle) - (o.h / 2) * Math.sin(o.angle),
+    y: o.y + side * (o.w / 2) * Math.sin(o.angle) + (o.h / 2) * Math.cos(o.angle),
+  });
+  for (let i = 1; i < t.length; i++) {
+    const a = top(t[i - 1], 1);
+    const b = top(t[i], -1);
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 0.4, `${i}`);
+  }
+});
+
+test('高台のコースでは体が台の上に置かれ、落ちたら試行が終わる（2D・3D）', () => {
+  const q = SAMPLES[0];
+  const g = Array(motorJoints(q).length * 3).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0));
+  const s = new Simulation(q, g, { objective: 'gaps', duration: 3 });
+  const base = s.built.arena.base;
+  assert.ok(base > 0 && s.built.bones.every((b) => b.body.getPosition().y > base));
+  // 落下の判定：重心が fallBelow より下になったら終わる（ここでは判定の高さを上げて確かめる）
+  assert.ok(s.built.arena.fallBelow < s.centerOfMass().y);
+  s.built.arena.fallBelow = s.centerOfMass().y + 1;
+  s.run();
+  assert.ok(s.fell, '落下');
+  assert.ok(s.stepCount < 10);
+
+  const q3 = SAMPLES3D[0];
+  const g3 = Array(motorJoints3d(q3).length * 3).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0));
+  const s3 = new Simulation3D(q3, g3, { objective: 'beam', duration: 2 });
+  const base3 = s3.built.arena.base;
+  assert.ok(s3.centerOfMass().y > base3);
+  // 平均台の手前の台の上で、じっとしていれば落ちない
+  s3.run();
+  assert.ok(!s3.fell);
+  s3.dispose();
+});
+
+test('地形が多くてもコアの接地を正しく判定する（3D でこぼこ道）', () => {
+  const h = SAMPLES3D[3]; // 人間はじっとしていると倒れる
+  const g = Array(motorJoints3d(h).length * 3).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0));
+  const r = evaluate3dSync(h, g, { objective: 'bumpy', duration: 6 });
+  assert.ok(r.coreTouched, JSON.stringify(r));
+});
+
+test('2D では 3D 専用の目標（平均台）を選べない', () => {
+  assert.ok(!objectivesFor('2d').includes('beam'));
+  assert.ok(objectivesFor('3d').includes('beam'));
+  assert.ok(objectivesFor('2d').includes('gaps'));
 });

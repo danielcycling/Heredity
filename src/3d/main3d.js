@@ -150,6 +150,7 @@ document.getElementById('btn-import').onclick = async () => {
 
 // ---- 進化・観察 ----
 const kit = {
+  dim: '3d',
   validate: validate3d,
   sameBody,
   motorCount: (c) => motorJoints(c).length,

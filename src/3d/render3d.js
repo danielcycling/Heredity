@@ -255,19 +255,21 @@ export class CreatureView {
       };
       if (!ghost) {
         const tMat = mk(COLORS3D.terrain);
-        for (const t of built.arena.terrain) {
-          const m = new THREE.Mesh(geo(new THREE.BoxGeometry(t.w, t.h, t.d)), tMat);
-          m.position.set(t.x, t.y, 0);
+        const place = (o, mat) => {
+          const m = new THREE.Mesh(geo(new THREE.BoxGeometry(o.w, o.h, o.d)), mat);
+          m.position.set(o.x, o.y, o.z || 0);
+          m.rotation.z = o.angle || 0;
           m.receiveShadow = true;
           this.group.add(m);
-        }
+          return m;
+        };
+        for (const t of built.arena.terrain) place(t, tMat).castShadow = true;
         const fMat = mk(COLORS3D.fixture);
+        // 天井などは半透明にして、中の生き物が見えるように
+        const gMat = mk(COLORS3D.fixture, { transparent: true, opacity: 0.35, depthWrite: false });
         for (const f of built.fixtures) {
-          const m = new THREE.Mesh(geo(new THREE.BoxGeometry(f.w, f.h, f.d)), fMat);
-          m.position.set(f.x, f.y, 0);
-          m.castShadow = true;
-          m.receiveShadow = true;
-          this.group.add(m);
+          const m = place(f, f.glass ? gMat : fMat);
+          m.castShadow = !f.glass;
         }
       }
       const pMat = mk(ghost ? color : COLORS3D.prop, { transparent: ghost, opacity, depthWrite: !ghost });
@@ -448,7 +450,7 @@ export class Player3D {
     this.label.innerHTML = main
       ? this.sims.map((s, i) => {
           const e = this.entries[i];
-          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : ''].filter(Boolean).join('・');
+          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : ''].filter(Boolean).join('・');
           const color = i === 0 ? '#338ced' : '#e76624';
           return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `　→ 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}</div>`;
         }).join('')
