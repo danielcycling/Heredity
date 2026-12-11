@@ -235,3 +235,89 @@ test('2D では 3D 専用の目標（平均台）を選べない', () => {
   assert.ok(objectivesFor('3d').includes('beam'));
   assert.ok(objectivesFor('2d').includes('gaps'));
 });
+
+const still2 = (c) => Array(motorJoints(c).length * 3).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0));
+const still3 = (c) => Array(motorJoints3d(c).length * 3).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0));
+
+test('物の目標はどれも 2D・3D で組み立てられる', () => {
+  for (const objective of ['kickup', 'sumo', 'fetch', 'goal', 'dominoes', 'carry']) {
+    const s = new Simulation(SAMPLES[0], still2(SAMPLES[0]), { objective, duration: 0.5 });
+    assert.ok(s.built.props.length > 0, objective);
+    s.run();
+    const s3 = new Simulation3D(SAMPLES3D[0], still3(SAMPLES3D[0]), { objective, duration: 0.5 });
+    assert.ok(s3.built.props.length > 0, objective);
+    s3.run();
+    s3.dispose();
+  }
+});
+
+test('押し相撲の箱は体重の半分', () => {
+  const s = new Simulation(SAMPLES[0], still2(SAMPLES[0]), { objective: 'sumo' });
+  const m = s.built.bones.reduce((a, b) => a + b.body.getMass(), 0);
+  assert.ok(Math.abs(s.built.props[0].body.getMass() - m / 2) < 1e-6);
+  const s3 = new Simulation3D(SAMPLES3D[0], still3(SAMPLES3D[0]), { objective: 'sumo' });
+  const m3 = s3.built.bodyList.reduce((a, b) => a + b.mass(), 0);
+  assert.ok(Math.abs(s3.built.props[0].body.mass() / m3 - 0.5) < 1e-3);
+  s3.dispose();
+});
+
+test('ボールを上げる・持ち帰る・ゴールに入れると得点になる（2D）', () => {
+  const q = SAMPLES[0];
+  const kick = new Simulation(q, still2(q), { objective: 'kickup', duration: 2 });
+  kick.step();
+  kick.built.props[0].body.setLinearVelocity({ x: 0, y: 5 });
+  kick.run();
+  assert.ok(kick.score > 1, `kickup ${kick.score}`);
+
+  const fetch = new Simulation(q, still2(q), { objective: 'fetch', duration: 2 });
+  fetch.step();
+  fetch.built.props[0].body.setLinearVelocity({ x: -3, y: 0 });
+  fetch.run();
+  assert.ok(fetch.score > 0.5, `fetch ${fetch.score}`);
+
+  const goal = new Simulation(q, still2(q), { objective: 'goal', duration: 2 });
+  const g = goal.built.arena.goal;
+  goal.step();
+  goal.built.props[0].body.setPosition({ x: (g.x0 + g.x1) / 2, y: g.y1 / 2 });
+  goal.run();
+  assert.ok(goal.fitness >= 10, `goal ${goal.fitness}`);
+});
+
+test('ドミノを 1 枚倒すと 1 点以上、じっとしていれば 0 点', () => {
+  const q = SAMPLES[0];
+  const idle = evaluate(q, still2(q), { objective: 'dominoes', duration: 2 });
+  assert.ok(idle.score < 0.05, `idle ${idle.score}`);
+  const s = new Simulation(q, still2(q), { objective: 'dominoes', duration: 2 });
+  s.step();
+  const last = s.built.props[s.built.props.length - 1].body;
+  last.setAngularVelocity(-4);
+  s.run();
+  assert.ok(s.score >= 1, `dominoes ${s.score}`);
+});
+
+test('荷物運び：荷物はコアの上に乗り、地面に落ちたら試行が終わる（2D・3D）', () => {
+  const q = SAMPLES[0];
+  const s = new Simulation(q, still2(q), { objective: 'carry', duration: 3 });
+  const core = s.built.core.getPosition();
+  const box = s.built.props[0].body.getPosition();
+  assert.ok(box.y > core.y && Math.abs(box.x - core.x) < 0.01);
+  s.run();
+  assert.ok(!s.dropped, 'じっとしていれば落ちない');
+  const s2 = new Simulation(q, still2(q), { objective: 'carry', duration: 3 });
+  s2.step();
+  s2.built.props[0].body.setPosition({ x: box.x - 50, y: 0.5 });
+  s2.run();
+  assert.ok(s2.dropped && s2.stepCount < 120);
+
+  const q3 = SAMPLES3D[0];
+  const s3 = new Simulation3D(q3, still3(q3), { objective: 'carry', duration: 2 });
+  s3.run();
+  assert.ok(!s3.dropped, '3D: じっとしていれば落ちない');
+  s3.dispose();
+  const s4 = new Simulation3D(q3, still3(q3), { objective: 'carry', duration: 2 });
+  s4.step();
+  s4.built.props[0].body.setTranslation({ x: -30, y: 0.5, z: 0 }, true);
+  s4.run();
+  assert.ok(s4.dropped, '3D: 落とした');
+  s4.dispose();
+});

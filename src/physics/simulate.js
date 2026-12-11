@@ -40,6 +40,7 @@ export class Simulation {
     this.done = false;
     this.coreTouched = false;
     this.fell = false;
+    this.dropped = false;
     this.exploded = false;
     this.distance = 0;
     this.fitness = 0;
@@ -100,6 +101,12 @@ export class Simulation {
       this.finish();
       return false;
     }
+    // 荷物を落としたら終わり
+    if (this.built.arena && this.built.arena.dropOnGround && this.propOnGround()) {
+      this.dropped = true;
+      this.finish();
+      return false;
+    }
     if (this.coreTouchesGround()) {
       this.coreTouched = true;
       this.finish();
@@ -118,7 +125,9 @@ export class Simulation {
     if (!props.length) return null;
     const pos = props.map((p) => {
       const c = p.body.getPosition();
-      return { x: c.x, y: c.y };
+      // 傾き：0〜π。角度を -π〜π に直して絶対値
+      const a = Math.atan2(Math.sin(p.body.getAngle()), Math.cos(p.body.getAngle()));
+      return { x: c.x, y: c.y, tilt: Math.abs(a) };
     });
     const t = pos[0];
     let reach = Infinity;
@@ -145,6 +154,14 @@ export class Simulation {
       ) {
         return true;
       }
+    }
+    return false;
+  }
+
+  propOnGround() {
+    const { props, ground } = this.built;
+    for (let ce = props[0].body.getContactList(); ce; ce = ce.next) {
+      if (ce.other === ground && ce.contact.isTouching()) return true;
     }
     return false;
   }
@@ -183,6 +200,7 @@ export class Simulation {
       steps: this.stepCount,
       coreTouched: this.coreTouched,
       fell: this.fell,
+      dropped: this.dropped,
       exploded: this.exploded,
     };
   }

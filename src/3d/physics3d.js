@@ -9,7 +9,7 @@ import { PHYSICS3D as P, AXES } from './config3d.js';
 import { GENES_PER_JOINT, SIM_DEFAULTS } from '../config.js';
 import { nodeMap, boneLength3d } from './creature3d.js';
 import { ScoreTracker } from '../objectives.js';
-import { arenaFor, measure, segmentDistance } from '../arena.js';
+import { arenaFor, measure, segmentDistance, coreInfo } from '../arena.js';
 
 export { RAPIER };
 
@@ -103,7 +103,10 @@ export function buildWorld3d(creature, strength = 1, objective = null) {
   const off = spawnOffset3d(creature);
   const toWorld = (n) => ({ x: n.x + off.x, y: n.y + off.y, z: n.z + off.z });
   // 目標の地形や物。地面に置いたときの大きさで決め、高台から始まるコースなら体を持ち上げる
-  const arena = arenaFor(objective, measure(creature.nodes.map((n) => toWorld(n))), '3d');
+  const coreBone = creature.bones.find((b) => b.id === creature.core);
+  const size = measure(creature.nodes.map((n) => toWorld(n)));
+  if (coreBone) size.core = coreInfo(toWorld(nodes.get(coreBone.from)), toWorld(nodes.get(coreBone.to)), coreBone.width);
+  const arena = arenaFor(objective, size, '3d');
   if (arena && arena.base) off.y += arena.base;
 
   // 骨ごとの形
@@ -221,18 +224,21 @@ export function buildWorld3d(creature, strength = 1, objective = null) {
       fixed(f, P.friction);
       fixtures.push({ ...f });
     }
+    const creatureMass = [...groupBodies.values()].reduce((m, gb) => m + gb.body.mass(), 0); // カプセルの丸い端も含めた実際の重さ
     for (const pr of arena.props) {
-      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pr.x, pr.y, 0).setCanSleep(false)
+      const vol = pr.kind === 'ball' ? (4 / 3) * Math.PI * pr.r ** 3 : pr.w * pr.h * pr.d;
+      const density = pr.massRatio ? (creatureMass * pr.massRatio) / vol : pr.density * P.densityScale;
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pr.x, pr.y, pr.z || 0).setCanSleep(false)
           .setLinearDamping(pr.damping || 0).setAngularDamping(pr.damping || 0),
       );
       const desc = pr.kind === 'ball'
         ? RAPIER.ColliderDesc.ball(pr.r)
         : RAPIER.ColliderDesc.cuboid(pr.w / 2, pr.h / 2, pr.d / 2);
-      world.createCollider(
-        desc.setDensity(pr.density * P.densityScale).setFriction(P.friction).setCollisionGroups(GROUP_GROUND),
+      const collider = world.createCollider(
+        desc.setDensity(density).setFriction(P.friction).setCollisionGroups(GROUP_GROUND),
         body,
       );
-      props.push({ ...pr, body });
+      props.push({ ...pr, body, collider });
     }
   }
 
@@ -323,6 +329,7 @@ export class Simulation3D {
     this.done = false;
     this.coreTouched = false;
     this.fell = false;
+    this.dropped = false;
     this.exploded = false;
     this.distance = 0;
     this.fitness = 0;
@@ -381,6 +388,12 @@ export class Simulation3D {
       this.finish();
       return false;
     }
+    // 荷物を落としたら終わり
+    if (this.built.arena && this.built.arena.dropOnGround && this.propOnGround()) {
+      this.dropped = true;
+      this.finish();
+      return false;
+    }
     if (this.coreTouchesGround()) {
       this.coreTouched = true;
       this.finish();
@@ -399,7 +412,10 @@ export class Simulation3D {
     if (!props.length) return null;
     const pos = props.map((p) => {
       const c = p.body.translation();
-      return { x: c.x, y: c.y, z: c.z };
+      const q = p.body.rotation();
+      // 傾き：物の上向き(y)がワールドの上向きからどれだけずれたか
+      const upY = 1 - 2 * (q.x * q.x + q.z * q.z);
+      return { x: c.x, y: c.y, z: c.z, tilt: Math.acos(Math.max(-1, Math.min(1, upY))) };
     });
     const t = pos[0];
     let reach = Infinity;
@@ -422,6 +438,21 @@ export class Simulation3D {
       if (Math.hypot(v.x, v.y, v.z) > P.maxSpeed || Math.hypot(w.x, w.y, w.z) > P.maxSpeed * 4) return true;
     }
     return false;
+  }
+
+  propOnGround() {
+    const { world, props } = this.built;
+    if (!this.groundHandles) this.groundHandles = new Set(this.built.groundColliders.map((c) => c.handle));
+    let touched = false;
+    world.contactPairsWith(props[0].collider, (other) => {
+      if (touched || !this.groundHandles.has(other.handle)) return;
+      world.contactPair(props[0].collider, other, (manifold) => {
+        for (let i = 0; i < manifold.numContacts(); i++) {
+          if (manifold.contactDist(i) < P.touchDistance) touched = true;
+        }
+      });
+    });
+    return touched;
   }
 
   coreTouchesGround() {
@@ -464,6 +495,7 @@ export class Simulation3D {
       steps: this.stepCount,
       coreTouched: this.coreTouched,
       fell: this.fell,
+      dropped: this.dropped,
       exploded: this.exploded,
     };
   }

@@ -99,6 +99,51 @@ export const OBJECTIVES = {
     arena: true,
     help: '高台から、体の高さの 4 割ずつの下り段差をおりて前へ進んだ距離。コアをぶつけないように。',
   },
+  kickup: {
+    group: 'object',
+    label: 'ボール蹴り上げ',
+    short: 'ボールの高さ',
+    arena: true,
+    help: '目の前の軽いボールを、どれだけ高く上げられたか（ボールの中心の最高到達点 − はじめの高さ）。',
+  },
+  sumo: {
+    group: 'object',
+    label: '押し相撲',
+    short: '箱',
+    arena: true,
+    help: '目の前の、体重の半分の重さの箱を前へ押した距離。',
+  },
+  fetch: {
+    group: 'object',
+    label: 'ボールを持ち帰る',
+    short: '得点',
+    unit: '点',
+    arena: true,
+    help: '少し先のボールを手前（後ろ）へ運ぶ。ボールが戻った距離(m) ＋ ボールにどれだけ近づけたか(0〜1)。',
+  },
+  goal: {
+    group: 'object',
+    label: 'シュート',
+    short: '得点',
+    unit: '点',
+    arena: true,
+    help: '目の前のボールを前方のゴールに入れる。入れば 10〜20 点（早いほど高い）。入らなければ、ボールがゴールにどれだけ近づいたかで 0〜10 点。',
+  },
+  dominoes: {
+    group: 'object',
+    label: 'ドミノ倒し',
+    short: '倒した数',
+    unit: '枚',
+    arena: true,
+    help: '前方に並んだ 12 枚のドミノを何枚倒せたか（45° 傾けば 1 枚、それ未満は傾きに応じた端数）。間隔はだんだん広がり、後半は連鎖しない。',
+  },
+  carry: {
+    group: 'object',
+    label: '荷物運び',
+    short: '距離',
+    arena: true,
+    help: 'コアの上に乗せた荷物（体重の 15%）を落とさずに、前へ進んだ距離。荷物が地面に着いたらそこで終わり。',
+  },
 };
 
 export const GROUPS = [
@@ -136,6 +181,11 @@ export class ScoreTracker {
     this.reach0 = null;
     this.minReach = Infinity;
     this.fellAt = -1; // 箱が落ちたステップ
+    this.goalAt = -1; // ゴールに入ったステップ
+    this.maxPropRise = 0;
+    this.goalDist0 = null;
+    this.minGoalDist = Infinity;
+    this.maxTilts = [];
     this.start = { x: start.x, y: start.y, z: start.z || 0 };
     this.totalSteps = totalSteps;
     this.steps = 0;
@@ -156,6 +206,18 @@ export class ScoreTracker {
       }
       if (this.objective === 'topple' && this.fellAt < 0 && this.arena && p.y < this.arena.boxFallY) {
         this.fellAt = this.steps;
+      }
+      this.maxPropRise = Math.max(this.maxPropRise, p.y - this.prop0.y);
+      env.props.forEach((q, i) => {
+        this.maxTilts[i] = Math.max(this.maxTilts[i] || 0, q.tilt || 0);
+      });
+      const g = this.arena && this.arena.goal;
+      if (g) {
+        const inside = p.x > g.x0 && p.x < g.x1 && p.y < g.y1 && Math.abs(p.z || 0) < g.d / 2;
+        if (inside && this.goalAt < 0) this.goalAt = this.steps;
+        const dist = Math.hypot(Math.max(0, g.x0 - p.x), p.z || 0);
+        if (this.goalDist0 === null) this.goalDist0 = dist;
+        this.minGoalDist = Math.min(this.minGoalDist, dist);
       }
     }
     this.last = { x: com.x, y: com.y, z: com.z || 0 };
@@ -182,7 +244,22 @@ export class ScoreTracker {
         return 9.99 * Math.min(1, Math.max(0, closer));
       }
       case 'soccer':
+      case 'sumo':
         return this.prop0 && this.propNow ? this.propNow.x - this.prop0.x : 0;
+      case 'kickup':
+        return this.maxPropRise;
+      case 'fetch': {
+        if (!this.prop0 || !this.propNow) return 0;
+        const approach = this.reach0 > 0 ? Math.min(1, Math.max(0, 1 - this.minReach / this.reach0)) : 0;
+        return approach + (this.prop0.x - this.propNow.x);
+      }
+      case 'goal': {
+        if (this.goalAt >= 0) return 10 + 10 * (1 - this.goalAt / Math.max(1, this.totalSteps));
+        if (!(this.goalDist0 > 0)) return 0;
+        return 9.99 * Math.min(1, Math.max(0, 1 - this.minGoalDist / this.goalDist0));
+      }
+      case 'dominoes':
+        return this.maxTilts.reduce((sum, t) => sum + Math.min(1, t / (Math.PI / 4)), 0);
       default:
         return p.x - s.x;
     }

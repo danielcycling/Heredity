@@ -1,7 +1,7 @@
 // 体の JSON → Planck.js のワールドを組み立てる。
 
 import { World, Vec2, Box, Circle, Edge, RevoluteJoint } from '../../vendor/planck.mjs';
-import { arenaFor, measure } from '../arena.js';
+import { arenaFor, measure, coreInfo } from '../arena.js';
 import { SCALE, PHYSICS } from '../config.js';
 import { nodeMap, boneMap, boneLength } from '../model/creature.js';
 
@@ -34,7 +34,10 @@ export function buildWorld(creature, strength = 1, objective = null) {
   const offset = spawnOffset(creature);
   const toWorld = (n) => Vec2(n.x * SCALE + offset.x, -n.y * SCALE + offset.y);
   // 目標の地形や物。地面に置いたときの大きさで決め、高台から始まるコースなら体を持ち上げる
-  const arena = arenaFor(objective, measure(creature.nodes.map((n) => toWorld(n))), '2d');
+  const coreBone = creature.bones.find((b) => b.id === creature.core);
+  const size = measure(creature.nodes.map((n) => toWorld(n)));
+  if (coreBone) size.core = coreInfo(toWorld(nodes.get(coreBone.from)), toWorld(nodes.get(coreBone.to)), coreBone.width * SCALE);
+  const arena = arenaFor(objective, size, '2d');
   if (arena && arena.base) offset.y += arena.base;
 
   const bodies = new Map();
@@ -108,7 +111,10 @@ export function buildWorld(creature, strength = 1, objective = null) {
       body.createFixture({ shape: new Box(f.w / 2, f.h / 2), friction: PHYSICS.friction });
       fixtures.push({ ...f });
     }
+    const creatureMass = bones.reduce((m, b) => m + b.body.getMass(), 0);
     for (const pr of arena.props) {
+      let density = pr.density;
+      if (pr.massRatio) density = (creatureMass * pr.massRatio) / (pr.kind === 'ball' ? Math.PI * pr.r * pr.r : pr.w * pr.h);
       const body = world.createBody({
         type: 'dynamic',
         position: Vec2(pr.x, pr.y),
@@ -116,7 +122,7 @@ export function buildWorld(creature, strength = 1, objective = null) {
         angularDamping: pr.damping || 0,
       });
       const shape = pr.kind === 'ball' ? new Circle(pr.r) : new Box(pr.w / 2, pr.h / 2);
-      body.createFixture({ shape, density: pr.density, friction: PHYSICS.friction });
+      body.createFixture({ shape, density, friction: PHYSICS.friction });
       props.push({ ...pr, body });
     }
   }

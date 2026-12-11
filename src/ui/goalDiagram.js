@@ -3,7 +3,7 @@
 import { arenaFor } from '../arena.js';
 import { OBJECTIVES } from '../objectives.js';
 
-const SIZE = { front: 0.5, length: 1, height: 0.8, width: 0.5 };
+const SIZE = { front: 0.5, length: 1, height: 0.8, width: 0.5, core: { x: 0, z: 0, top: 0.68, length: 1, width: 0.16 } };
 
 const C = {
   ground: '#2a3038',
@@ -71,6 +71,27 @@ export function goalDiagram(objective) {
     case 'jump': parts.push(arrow(0, base + 1, 0, base + 2.2)); break;
     case 'stand': parts.push(arrow(0.8, base + 0.2, 0.8, base + 1.6)); break;
     case 'topple': parts.push(arrow(arena.props[0].x, arena.props[0].y + 0.5, arena.props[0].x + 0.6, 0.25)); break;
+    case 'kickup': {
+      const b = arena.props[0];
+      parts.push(arrow(b.x, b.y + b.r + 0.1, b.x + 0.2, b.y + 1.8));
+      break;
+    }
+    case 'sumo': case 'carry': {
+      const b = arena.props[0];
+      parts.push(arrow(b.x, b.y + b.h / 2 + 0.25, b.x + 1.6, b.y + b.h / 2 + 0.25));
+      break;
+    }
+    case 'fetch': {
+      const b = arena.props[0];
+      parts.push(arrow(b.x, b.y + 0.6, -0.6, b.y + 0.6));
+      break;
+    }
+    case 'goal': {
+      const b = arena.props[0];
+      const g = arena.goal;
+      parts.push(arrow(b.x + 0.1, b.y + 0.2, (g.x0 + g.x1) / 2, g.y1 * 0.6));
+      break;
+    }
     case 'soccer': parts.push(arrow(arena.props[0].x, arena.props[0].y + 0.5, arena.props[0].x + 2, arena.props[0].y + 0.5)); break;
     default: parts.push(arrow(0.8, y, 2.6, y));
   }

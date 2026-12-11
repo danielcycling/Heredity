@@ -10,6 +10,9 @@
 //   base    : 生き物を置く高さ（高台から始まるコース）。既定 0
 //   fallBelow: 重心がこれより下がったら「落下」で試行終了（溝・平均台）
 //   boxFallY: 箱落としで、箱の中心がこれより下がったら落ちた
+//   dropOnGround: props[0] が地面に触れたら試行終了（荷物運びで荷物を落とした）
+//   props の massRatio: 指定があれば、重さを「生き物の体重 × massRatio」にする（density より優先）
+//   goal    : シュートのゴールの範囲 { x0, x1, y1, d }（x0〜x1、高さ y1 未満、|z| < d/2）
 
 import { Rng } from './rng.js';
 
@@ -206,7 +209,81 @@ export function arenaFor(objective, size, dim = '2d') {
     }
     return { terrain, fixtures: [], props: [] };
   }
+  if (objective === 'kickup') {
+    // 前方の地面に軽いボール。どれだけ高く上げられるか
+    const r = Math.max(0.06, 0.2 * H);
+    return { ...empty(), props: [{ kind: 'ball', x: front + Math.max(0.2, 0.3 * L) + r, y: r, r, density: 0.08, damping: 0.1 }] };
+  }
+  if (objective === 'sumo') {
+    // 前方に重い箱（体重の半分）。どれだけ押せるか
+    const s = Math.max(0.15, 0.6 * H);
+    const d = Math.max(0.3, W);
+    return { ...empty(), props: [{ kind: 'box', x: front + 0.05 + s / 2, y: s / 2 + 0.001, w: s, h: s, d, density: 1, massRatio: 0.5 }] };
+  }
+  if (objective === 'fetch') {
+    // 少し先にボール。スタート地点より手前へ持ち帰る
+    const r = Math.max(0.08, 0.3 * H);
+    return { ...empty(), props: [{ kind: 'ball', x: front + Math.max(1, 1.5 * L) + r, y: r, r, density: 0.15, damping: 0.3 }] };
+  }
+  if (objective === 'goal') {
+    // 目の前のボールを、前方のゴールへ入れる
+    const r = Math.max(0.08, 0.25 * H);
+    const bx = front + Math.max(0.2, 0.3 * L) + r;
+    const gx = bx + Math.max(1.5, 3 * L); // ゴールの入口
+    const gw = 4 * r; // 奥行き（x）
+    const gh = 4 * r; // 高さ
+    const gd = Math.max(8 * r, 2 * W); // 幅（3D の z）
+    const t = Math.max(0.02, 0.2 * r);
+    const fixtures = [
+      { x: gx + gw + t / 2, y: (gh + t) / 2, w: t, h: gh + t, d: gd + 2 * t }, // 奥の壁
+      { x: gx + gw / 2, y: gh + t / 2, w: gw + t, h: t, d: gd + 2 * t }, // 屋根（クロスバー）
+    ];
+    if (dim === '3d') {
+      for (const side of [-1, 1]) fixtures.push({ x: gx + gw / 2, y: gh / 2, z: side * (gd / 2 + t / 2), w: gw, h: gh, d: t });
+    }
+    return {
+      ...empty(),
+      fixtures,
+      props: [{ kind: 'ball', x: bx, y: r, r, density: 0.15, damping: 0.3 }],
+      goal: { x0: gx, x1: gx + gw, y1: gh, d: gd },
+    };
+  }
+  if (objective === 'dominoes') {
+    // 前方に並んだドミノ。何枚倒せるか。間隔はだんだん広がり、後半は連鎖しない（自分で倒しに行く）
+    const h = Math.max(0.15, 0.8 * H);
+    const t = h * 0.12;
+    const d = Math.max(0.3, W);
+    const props = [];
+    let x = front + Math.max(0.3, 0.5 * L);
+    for (let i = 0; i < 12; i++) {
+      props.push({ kind: 'box', x, y: h / 2 + 0.001, w: t, h, d, density: 0.3, domino: true });
+      x += h * (0.5 + 0.12 * i);
+    }
+    return { ...empty(), props };
+  }
+  if (objective === 'carry' && size.core) {
+    // コアの上に荷物を乗せる。落とさずに進む
+    const c = size.core;
+    const s = Math.max(0.06, Math.min(0.6 * c.length, 0.5 * H));
+    const d = Math.max(0.1, Math.min(s, 2 * c.width + 0.1));
+    return {
+      ...empty(),
+      props: [{ kind: 'box', x: c.x, y: c.top + s * 0.3 + 0.005, z: c.z, w: s, h: s * 0.6, d, density: 1, massRatio: 0.15 }],
+      dropOnGround: true,
+    };
+  }
   return null;
+}
+
+/** コアの骨の上面（荷物運び用）。a, b は骨の両端の物理座標、width は太さ(m) */
+export function coreInfo(a, b, width) {
+  return {
+    x: (a.x + b.x) / 2,
+    z: ((a.z || 0) + (b.z || 0)) / 2,
+    top: Math.max(a.y, b.y) + width / 2,
+    length: Math.hypot(b.x - a.x, b.y - a.y, (b.z || 0) - (a.z || 0)),
+    width,
+  };
 }
 
 /** 点 p と線分 (ax,ay,az)-(bx,by,bz) の距離。2D では z を 0 にして使う */
