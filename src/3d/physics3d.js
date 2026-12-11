@@ -8,6 +8,7 @@ import RAPIER from '../../vendor/rapier/rapier.mjs';
 import { PHYSICS3D as P, AXES } from './config3d.js';
 import { GENES_PER_JOINT, SIM_DEFAULTS } from '../config.js';
 import { nodeMap, boneLength3d } from './creature3d.js';
+import { ScoreTracker } from '../objectives.js';
 
 export { RAPIER };
 
@@ -81,7 +82,8 @@ export function rigidGroups(creature) {
   return out;
 }
 
-export function buildWorld3d(creature) {
+/** strength: 筋力の倍率（最大トルクに掛ける） */
+export function buildWorld3d(creature, strength = 1) {
   const world = new RAPIER.World({ x: 0, y: P.gravity, z: 0 });
   world.timestep = P.dt;
   world.numSolverIterations = P.solverIterations;
@@ -178,7 +180,7 @@ export function buildWorld3d(creature) {
       const sb = shapeOf.get(j.boneB);
       const local = (sa.mass * sa.len + sb.mass * sb.len) * P.densityScale;
       const whole = totalMass * P.densityScale * ((sa.len + sb.len) / 2) * P.bodyWeightShare;
-      maxTorque = P.torqueFactor * g * (local + whole);
+      maxTorque = strength * P.torqueFactor * g * (local + whole);
       stiffness = maxTorque * P.motorStiffness;
       damping = maxTorque * P.motorDamping;
       joint.configureMotorModel(RAPIER.MotorModel.ForceBased);
@@ -261,7 +263,7 @@ export class Simulation3D {
     this.options = { ...SIM_DEFAULTS, ...options };
     this.creature = creature;
     this.genome = genome;
-    this.built = buildWorld3d(creature);
+    this.built = buildWorld3d(creature, this.options.strength);
     this.totalSteps = Math.round(this.options.duration / P.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
       this.dispose();
@@ -269,12 +271,19 @@ export class Simulation3D {
     }
     this.genes = this.built.motors.map((_, i) => genome.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
     this.stepCount = 0;
-    this.startX = this.centerOfMass().x;
+    const start = this.centerOfMass();
+    this.startX = start.x;
+    this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps);
     this.done = false;
     this.coreTouched = false;
     this.exploded = false;
     this.distance = 0;
     this.fitness = 0;
+  }
+
+  /** 目標に沿った今の得点（ペナルティ前） */
+  get score() {
+    return this.tracker.score;
   }
 
   get time() {
@@ -315,7 +324,9 @@ export class Simulation3D {
       this.finish();
       return false;
     }
-    this.distance = this.centerOfMass().x - this.startX;
+    const com = this.centerOfMass();
+    this.distance = com.x - this.startX;
+    this.tracker.update(com);
     if (this.coreTouchesGround()) {
       this.coreTouched = true;
       this.finish();
@@ -358,7 +369,7 @@ export class Simulation3D {
       this.fitness = 0;
       return;
     }
-    let d = this.distance;
+    let d = this.tracker.score;
     if (this.coreTouched && d > 0) d *= this.options.corePenalty;
     this.fitness = d;
   }
@@ -372,6 +383,7 @@ export class Simulation3D {
     return {
       fitness: this.fitness,
       distance: this.distance,
+      score: this.score,
       steps: this.stepCount,
       coreTouched: this.coreTouched,
       exploded: this.exploded,

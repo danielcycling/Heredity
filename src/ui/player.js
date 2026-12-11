@@ -1,6 +1,7 @@
 // シミュレーションを再生して描画する部品。観察画面と進化画面のプレビューで使う。
 // 主役 1 体＋比較用のゴースト 1 体まで。
 
+import { OBJECTIVES } from '../objectives.js';
 import { Simulation } from '../physics/simulate.js';
 import { drawBackground, drawCreature, makeView, COLORS } from './render.js';
 
@@ -24,7 +25,7 @@ export class Player {
   }
 
   /**
-   * entries: [{ creature, genome, label, color }] 先頭が主役、2 体目はゴースト
+   * entries: [{ creature, genome, options, label, color }] 先頭が主役、2 体目はゴースト
    */
   load(entries) {
     this.entries = entries;
@@ -32,7 +33,7 @@ export class Player {
   }
 
   restart() {
-    this.sims = this.entries.map((e) => new Simulation(e.creature, e.genome));
+    this.sims = this.entries.map((e) => new Simulation(e.creature, e.genome, e.options));
     this.acc = 0;
     this.holdFrames = 0;
     if (this.sims[0]) {
@@ -125,7 +126,7 @@ export class Player {
       ctx.fillRect(8 * view.dpr, y + 3 * view.dpr, 10 * view.dpr, 10 * view.dpr);
       ctx.fillStyle = '#efefef';
       ctx.fillText(
-        `${e.label || ''}  ${s.time.toFixed(1)}秒  距離 ${s.distance.toFixed(2)}m${s.done ? `  → 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}`,
+        `${e.label || ''}  ${s.time.toFixed(1)}秒  ${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}m${s.done ? `  → 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}`,
         24 * view.dpr,
         y,
       );

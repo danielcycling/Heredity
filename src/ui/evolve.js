@@ -1,6 +1,7 @@
 // 進化画面：GA を回し、世代・最高記録・平均とグラフを表示する。
 
-import { GA_DEFAULTS, SIM_DEFAULTS, defaultWorkerCount } from '../config.js';
+import { GA_DEFAULTS, SIM_DEFAULTS, STRENGTH_RANGE, defaultWorkerCount } from '../config.js';
+import { OBJECTIVES, OBJECTIVE_KEYS, objectiveOf } from '../objectives.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
 import { FitnessChart } from './chart.js';
 
@@ -30,7 +31,19 @@ export class EvolveScreen {
     this.running = false;
     this.pool = null;
     this.poolSize = 0;
-    this.settings = { ...GA_DEFAULTS, duration: SIM_DEFAULTS.duration, workers: defaultWorkerCount() };
+    this.settings = {
+      ...GA_DEFAULTS,
+      duration: SIM_DEFAULTS.duration,
+      objective: SIM_DEFAULTS.objective,
+      strength: SIM_DEFAULTS.strength,
+      workers: defaultWorkerCount(),
+    };
+    // 保存されていた進化があれば、その目標と筋力を初期値にする
+    const saved = app.getRun();
+    if (saved && saved.simOptions) {
+      this.settings.objective = objectiveOf(saved.simOptions);
+      if (Number.isFinite(saved.simOptions.strength)) this.settings.strength = saved.simOptions.strength;
+    }
 
     this.$ = (sel) => root.querySelector(sel);
     this.chart = new FitnessChart(this.$('#chart'), this.$('#chart-tip'));
@@ -41,6 +54,7 @@ export class EvolveScreen {
     this.$('#evo-pause').onclick = () => this.pause();
     this.$('#evo-reset').onclick = () => this.reset();
     this.renderSettings();
+    this.renderGoal();
     new ResizeObserver(() => { this.chart.draw(); this.player.draw(); }).observe(this.$('#chart'));
   }
 
@@ -63,6 +77,37 @@ export class EvolveScreen {
         }
       });
     });
+  }
+
+  renderGoal() {
+    const box = this.$('#evo-goal');
+    const r = STRENGTH_RANGE;
+    box.innerHTML = `
+      <label>目標<select id="goal-objective">${OBJECTIVE_KEYS.map((k) => `<option value="${k}">${OBJECTIVES[k].label}</option>`).join('')}</select></label>
+      <p class="muted hint" id="goal-help"></p>
+      <label>筋力<input type="range" id="goal-strength" min="${r.min}" max="${r.max}" step="${r.step}"><span class="range-val" id="goal-strength-val"></span></label>
+      <p class="muted hint">モーターの最大トルクの倍率。弱いと地をはうように、強いと跳ねるように進化しやすくなります。</p>
+      <p class="message warn" id="goal-stale" hidden>今の進化とは設定が違います。「リセット」すると新しい設定で始まります。</p>`;
+    const sel = this.$('#goal-objective');
+    const rng = this.$('#goal-strength');
+    sel.value = this.settings.objective;
+    rng.value = this.settings.strength;
+    const update = () => {
+      this.$('#goal-help').textContent = OBJECTIVES[this.settings.objective].help;
+      this.$('#goal-strength-val').textContent = `×${this.settings.strength.toFixed(2)}`;
+      this.refresh();
+    };
+    sel.onchange = () => { this.settings.objective = sel.value; update(); };
+    rng.oninput = () => { this.settings.strength = Number(rng.value); update(); };
+    update();
+  }
+
+  /** 目標・筋力の設定が今の進化と違うか */
+  goalChanged() {
+    const run = this.app.getRun();
+    if (!run || run.ga.generation === 0) return false;
+    const o = { ...SIM_DEFAULTS, ...run.simOptions };
+    return objectiveOf(o) !== this.settings.objective || Math.abs(o.strength - this.settings.strength) > 1e-9;
   }
 
   onShow() {
@@ -101,7 +146,12 @@ export class EvolveScreen {
       mutationStrength: this.settings.mutationStrength,
       seed: this.settings.seed,
     });
-    const run = { creature, simOptions: { duration: this.settings.duration }, ga };
+    const simOptions = {
+      duration: this.settings.duration,
+      objective: this.settings.objective,
+      strength: this.settings.strength,
+    };
+    const run = { creature, simOptions, ga };
     this.app.setRun(run);
     this.previewGen = -1;
     return run;
@@ -169,7 +219,12 @@ export class EvolveScreen {
     set('#stat-ever', ever ? `${ever.best.toFixed(2)} m（第${ever.generation}世代）` : '—');
     set('#stat-avg', last ? `${last.avg.toFixed(2)} m` : '—');
     set('#stat-speed', this.running && this.lastGenMs ? `${(this.lastGenMs / 1000).toFixed(2)} 秒/世代` : '');
-    set('#evo-creature', run ? `対象：${run.creature.name}（モーター ${run.ga.motorCount}・個体数 ${run.ga.params.populationSize}）` : `対象：${this.app.getCreature().name}`);
+    const so = run ? { ...SIM_DEFAULTS, ...run.simOptions } : null;
+    set('#evo-creature', run
+      ? `対象：${run.creature.name}（目標 ${OBJECTIVES[objectiveOf(so)].label}・筋力 ×${so.strength.toFixed(2)}・モーター ${run.ga.motorCount}・個体数 ${run.ga.params.populationSize}）`
+      : `対象：${this.app.getCreature().name}`);
+    const stale = this.$('#goal-stale');
+    if (stale) stale.hidden = !this.goalChanged();
 
     this.$('#evo-start').disabled = this.running;
     this.$('#evo-start').textContent = run && !this.isStale() && run.ga.generation > 0 ? '再開' : '開始';
@@ -181,7 +236,7 @@ export class EvolveScreen {
     // プレビュー：これまでの最優秀が更新されたら差し替える
     if (ever && ever.generation !== this.previewGen && this.root.classList.contains('active')) {
       this.previewGen = ever.generation;
-      this.player.load([{ creature: run.creature, genome: ever.bestGenome, label: `第${ever.generation}世代の最優秀`, color: '#338ced' }]);
+      this.player.load([{ creature: run.creature, genome: ever.bestGenome, options: run.simOptions, label: `第${ever.generation}世代の最優秀`, color: '#338ced' }]);
       this.player.play();
     }
     this.renderTable(hist);

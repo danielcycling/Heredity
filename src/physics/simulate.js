@@ -2,6 +2,7 @@
 
 import { PHYSICS, SIM_DEFAULTS, GENES_PER_JOINT } from '../config.js';
 import { buildWorld } from './build.js';
+import { ScoreTracker } from '../objectives.js';
 
 /**
  * 遺伝子から各モーターの目標角度を計算する。
@@ -21,7 +22,7 @@ export class Simulation {
     this.options = { ...SIM_DEFAULTS, ...options };
     this.creature = creature;
     this.genome = genome;
-    this.built = buildWorld(creature);
+    this.built = buildWorld(creature, this.options.strength);
     this.totalSteps = Math.round(this.options.duration / PHYSICS.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
       throw new Error(
@@ -32,12 +33,19 @@ export class Simulation {
       genome.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT),
     );
     this.stepCount = 0;
-    this.startX = this.centerOfMass().x;
+    const start = this.centerOfMass();
+    this.startX = start.x;
+    this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps);
     this.done = false;
     this.coreTouched = false;
     this.exploded = false;
     this.distance = 0;
     this.fitness = 0;
+  }
+
+  /** 目標に沿った今の得点（ペナルティ前） */
+  get score() {
+    return this.tracker.score;
   }
 
   get time() {
@@ -80,7 +88,9 @@ export class Simulation {
       this.finish();
       return false;
     }
-    this.distance = this.centerOfMass().x - this.startX;
+    const com = this.centerOfMass();
+    this.distance = com.x - this.startX;
+    this.tracker.update(com);
     if (this.coreTouchesGround()) {
       this.coreTouched = true;
       this.finish();
@@ -124,8 +134,8 @@ export class Simulation {
       this.fitness = 0;
       return;
     }
-    let d = this.distance;
-    // ペナルティは前進ぶんにだけ掛ける（後退距離を半分にすると得をしてしまうため）
+    let d = this.tracker.score;
+    // ペナルティはプラスの得点にだけ掛ける（後退距離を半分にすると得をしてしまうため）
     if (this.coreTouched && d > 0) d *= this.options.corePenalty;
     this.fitness = d;
   }
@@ -140,6 +150,7 @@ export class Simulation {
     return {
       fitness: this.fitness,
       distance: this.distance,
+      score: this.score,
       steps: this.stepCount,
       coreTouched: this.coreTouched,
       exploded: this.exploded,

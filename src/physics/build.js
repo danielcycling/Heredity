@@ -15,7 +15,8 @@ const CREATURE_GROUP = -1; // 負のグループ同士は衝突しない（自�
  *   bones: Array<{ id, body, length, width, isCore }>
  * }}
  */
-export function buildWorld(creature) {
+/** strength: 筋力の倍率（最大トルクに掛ける） */
+export function buildWorld(creature, strength = 1) {
   const world = new World({ gravity: Vec2(0, PHYSICS.gravity) });
 
   const ground = world.createBody({ type: 'static' });
@@ -63,7 +64,7 @@ export function buildWorld(creature) {
     const anchor = toWorld(nodes.get(j.node));
     // モーターの強さの自動調整：つながる骨の 質量×長さ に比例
     const maxTorque =
-      PHYSICS.torqueFactor * g * (bodyA.getMass() * lenOf(j.boneA) + bodyB.getMass() * lenOf(j.boneB));
+      strength * PHYSICS.torqueFactor * g * (bodyA.getMass() * lenOf(j.boneA) + bodyB.getMass() * lenOf(j.boneB));
     const joint = world.createJoint(
       new RevoluteJoint(
         {

@@ -1,5 +1,6 @@
 // 3D 描画（Three.js）：シーン、軌道カメラ、生き物の表示、再生部品 Player3D。
 
+import { OBJECTIVES } from '../objectives.js';
 import * as THREE from '../../vendor/three/three.module.js';
 import { Simulation3D, initPhysics, boneTransform, jointWorldPosition } from './physics3d.js';
 
@@ -307,7 +308,7 @@ export class Player3D {
 
   restart() {
     this.disposeSims();
-    this.sims = this.entries.map((e) => new Simulation3D(e.creature, e.genome));
+    this.sims = this.entries.map((e) => new Simulation3D(e.creature, e.genome, e.options));
     this.views = this.sims.map((s, i) => new CreatureView(this.stage.scene, s.built, {
       color: i === 0 ? COLORS3D.core : COLORS3D.ghost,
       ghost: i > 0,
@@ -401,7 +402,7 @@ export class Player3D {
           const e = this.entries[i];
           const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : ''].filter(Boolean).join('・');
           const color = i === 0 ? '#338ced' : '#e76624';
-          return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　距離 ${s.distance.toFixed(2)}m${s.done ? `　→ 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}</div>`;
+          return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}m${s.done ? `　→ 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}</div>`;
         }).join('')
       : '<div class="muted">再生する個体がありません</div>';
   }

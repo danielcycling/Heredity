@@ -69,9 +69,9 @@ export class ReplayScreen {
     const byGen = (g) => run.ga.history.find((h) => String(h.generation) === g);
     const entries = [];
     const a = byGen(this.selA.value);
-    if (a) entries.push({ creature: run.creature, genome: a.bestGenome, label: `A: 第${a.generation}世代`, color: COLOR_A });
+    if (a) entries.push({ creature: run.creature, genome: a.bestGenome, options: run.simOptions, label: `A: 第${a.generation}世代`, color: COLOR_A });
     const b = this.selB.value ? byGen(this.selB.value) : null;
-    if (b) entries.push({ creature: run.creature, genome: b.bestGenome, label: `B: 第${b.generation}世代`, color: COLOR_B });
+    if (b) entries.push({ creature: run.creature, genome: b.bestGenome, options: run.simOptions, label: `B: 第${b.generation}世代`, color: COLOR_B });
     this.player.speed = Number(this.speed.value);
     this.player.load(entries);
   }

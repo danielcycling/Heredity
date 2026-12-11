@@ -43,8 +43,13 @@ export const GENES_PER_JOINT = GENE_RANGES.length;
 
 export const SIM_DEFAULTS = {
   duration: 10, // 秒（600 ステップ）
-  corePenalty: 0.5, // コア接地時に距離に掛ける倍率
+  corePenalty: 0.5, // コア接地時に得点に掛ける倍率
+  objective: 'distance', // 進化の目標（src/objectives.js）
+  strength: 1, // 筋力の倍率。モーターの最大トルクに掛ける
 };
+
+/** 筋力スライダーの範囲 */
+export const STRENGTH_RANGE = { min: 0.2, max: 3, step: 0.05 };
 
 export const GA_DEFAULTS = {
   populationSize: 100,
