@@ -59,12 +59,7 @@ export class EvolveScreen {
       workers: defaultWorkerCount(),
     };
     // 保存されていた進化があれば、その目標と筋力を初期値にする
-    const saved = app.getRun();
-    if (saved && saved.simOptions) {
-      this.settings.objective = objectiveOf(saved.simOptions);
-      if (Number.isFinite(saved.simOptions.strength)) this.settings.strength = saved.simOptions.strength;
-      this.settings.env = envOf(saved.simOptions).key;
-    }
+    this.syncSettings();
 
     this.$ = (sel) => root.querySelector(sel);
     this.chart = new FitnessChart(this.$('#chart'), this.$('#chart-tip'));
@@ -146,7 +141,20 @@ export class EvolveScreen {
       || envOf(o).key !== this.settings.env;
   }
 
+  /** 進化の結果が入れ替わったら（ファイルの読み込みなど）、目標・筋力・環境をそれに合わせる */
+  syncSettings() {
+    const run = this.app.getRun();
+    if (run === this.syncedRun) return false;
+    this.syncedRun = run;
+    if (!run || !run.simOptions) return false;
+    this.settings.objective = objectiveOf(run.simOptions);
+    if (Number.isFinite(run.simOptions.strength)) this.settings.strength = run.simOptions.strength;
+    this.settings.env = envOf(run.simOptions).key;
+    return true;
+  }
+
   onShow() {
+    if (this.syncSettings()) this.renderGoal();
     this.refresh();
     if (this.player.sims.length) this.player.play();
   }
@@ -190,6 +198,7 @@ export class EvolveScreen {
     };
     const run = { creature, simOptions, ga };
     this.app.setRun(run);
+    this.syncedRun = run;
     this.previewGen = -1;
     return run;
   }
@@ -233,6 +242,7 @@ export class EvolveScreen {
   reset() {
     this.running = false;
     this.app.setRun(null);
+    this.syncedRun = null;
     this.app.saveRun();
     this.previewGen = -1;
     this.player.pause();

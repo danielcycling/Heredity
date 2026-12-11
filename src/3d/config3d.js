@@ -33,6 +33,8 @@ export const PHYSICS3D = {
   motorDamping: 0.3,
   spawnClearance: 0.01,
   maxSpeed: 60,
+  /** 速すぎる状態がこのステップ数続いたら爆発とみなす（一瞬のはねは許す） */
+  explodeSteps: 6,
   maxCoord: 2000,
   /** コアの接地とみなす距離(m) */
   touchDistance: 0.005,

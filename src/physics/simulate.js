@@ -201,6 +201,7 @@ export class Simulation {
 
   checkExplosion() {
     const all = this.duel ? [...this.built.bones, ...this.built.opp.bones] : this.built.bones;
+    let fast = false;
     for (const { body } of all) {
       const p = body.getPosition();
       const v = body.getLinearVelocity();
@@ -208,13 +209,15 @@ export class Simulation {
       if (
         !Number.isFinite(p.x) || !Number.isFinite(p.y) ||
         !Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(w) ||
-        Math.abs(p.x) > PHYSICS.maxCoord || Math.abs(p.y) > PHYSICS.maxCoord ||
-        Math.hypot(v.x, v.y) > PHYSICS.maxSpeed || Math.abs(w) > PHYSICS.maxSpeed * 4
+        Math.abs(p.x) > PHYSICS.maxCoord || Math.abs(p.y) > PHYSICS.maxCoord
       ) {
         return true;
       }
+      if (Math.hypot(v.x, v.y) > PHYSICS.maxSpeed || Math.abs(w) > PHYSICS.maxSpeed * 4) fast = true;
     }
-    return false;
+    // 軽い骨が一瞬だけ速く振れるのは爆発ではない。速すぎる状態が続いたときだけ爆発とみなす
+    this.fastSteps = fast ? (this.fastSteps || 0) + 1 : 0;
+    return this.fastSteps >= PHYSICS.explodeSteps;
   }
 
   propOnGround() {

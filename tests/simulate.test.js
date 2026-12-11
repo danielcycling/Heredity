@@ -68,9 +68,17 @@ test('コアが地面に触れたら終了し、前進距離は半分になる',
 test('爆発したら適応度 0', () => {
   const sim = new Simulation(quad, randomGenome(motorJoints(quad).length, new Rng(1)));
   sim.built.core.setLinearVelocity({ x: 1e6, y: 0 });
-  sim.step();
+  for (let i = 0; i < 10 && sim.step(); i++);
   assert.ok(sim.exploded);
   assert.equal(sim.fitness, 0);
+});
+
+test('一瞬だけ速く回っても爆発にはしない', () => {
+  const sim = new Simulation(quad, randomGenome(motorJoints(quad).length, new Rng(1)));
+  sim.step();
+  sim.built.bones[1].body.setAngularVelocity(400);
+  sim.step();
+  assert.ok(!sim.exploded);
 });
 
 test('GA で四つ足の適応度が伸びる', async () => {

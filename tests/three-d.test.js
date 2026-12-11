@@ -138,9 +138,18 @@ test('遺伝子の長さが合わなければ例外', () => {
 test('爆発したら適応度 0', () => {
   const s = new Simulation3D(quad, still(quad));
   s.built.core.body.setLinvel({ x: 1e5, y: 0, z: 0 }, true);
-  s.step();
+  for (let i = 0; i < 10 && s.step(); i++);
   assert.ok(s.exploded);
   assert.equal(s.fitness, 0);
+  s.dispose();
+});
+
+test('一瞬だけ速く回っても爆発にはしない', () => {
+  const s = new Simulation3D(quad, still(quad));
+  s.step();
+  s.built.bodyList[1].setAngvel({ x: 0, y: 0, z: 400 }, true);
+  s.step();
+  assert.ok(!s.exploded);
   s.dispose();
 });
 

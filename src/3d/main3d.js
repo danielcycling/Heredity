@@ -5,6 +5,7 @@ import { EvolveScreen } from '../ui/evolve.js';
 import { ReplayScreen } from '../ui/replay.js';
 import { SAMPLES3D, getSample3d } from './samples3d.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
+import { cleanSimOptions } from '../simOptions.js';
 import { EvalPool } from '../worker/pool.js';
 import { createStorage } from '../storage.js';
 import { motorJoints, emptyCreature3d, sameBody, validate3d, normalize3d } from './creature3d.js';
@@ -21,7 +22,7 @@ const state = {
 try {
   const saved = storage.loadRun();
   if (saved && saved.ga) {
-    state.run = { creature: saved.creature, simOptions: saved.simOptions, ga: GeneticAlgorithm.fromJSON(saved.ga) };
+    state.run = { creature: saved.creature, simOptions: cleanSimOptions(saved.simOptions, '3d'), ga: GeneticAlgorithm.fromJSON(saved.ga) };
   }
 } catch (err) {
   console.warn('進化の記録を読み込めませんでした', err);
@@ -124,12 +125,13 @@ document.getElementById('btn-delete-saved').onclick = () => {
 };
 document.getElementById('btn-export').onclick = () => {
   const run = state.run;
-  const data = storage.toFileData(state.creature, run && sameBody(run.creature, state.creature) ? run.ga.history : null);
+  const withRun = run && sameBody(run.creature, state.creature);
+  const data = storage.toFileData(state.creature, withRun ? run.ga.history : null, withRun ? run.simOptions : null);
   storage.downloadJSON(`${state.creature.name || 'creature'}-3d.json`, data);
 };
 document.getElementById('btn-import').onclick = async () => {
   try {
-    const { creature, history } = storage.fromFileData(await storage.pickJSONFile());
+    const { creature, history, simOptions } = storage.fromFileData(await storage.pickJSONFile());
     setCreature(creature);
     if (history && history.length) {
       const ga = new GeneticAlgorithm(motorJoints(state.creature).length);
@@ -137,7 +139,7 @@ document.getElementById('btn-import').onclick = async () => {
       ga.generation = history[history.length - 1].generation + 1;
       const best = ga.bestEver;
       if (best) ga.population[0] = best.bestGenome.slice();
-      state.run = { creature: JSON.parse(JSON.stringify(state.creature)), simOptions: {}, ga };
+      state.run = { creature: JSON.parse(JSON.stringify(state.creature)), simOptions: cleanSimOptions(simOptions, '3d'), ga };
       app.saveRun();
       toast(`読み込みました（${history.length} 世代ぶんの記録つき）`);
     } else {

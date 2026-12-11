@@ -30,6 +30,8 @@ export const PHYSICS = {
   spawnClearance: 0.01,
   /** 爆発判定 */
   maxSpeed: 60, // m/s
+  /** 速すぎる状態がこのステップ数続いたら爆発とみなす（一瞬のはねは許す） */
+  explodeSteps: 6,
   maxCoord: 2000, // m
 };
 

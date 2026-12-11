@@ -79,8 +79,9 @@ export function createStorage({ prefix, format, normalize, version = 1 }) {
     loadRun: (store) => readJSON(store, KEY_RUN, null),
 
     /** ファイルに書き出す内容を作る */
-    toFileData(creature, history = null) {
+    toFileData(creature, history = null, simOptions = null) {
       const data = { format, version, creature };
+      if (simOptions) data.simOptions = simOptions;
       if (history && history.length) {
         data.history = history.map((h) => ({
           generation: h.generation,
@@ -94,7 +95,7 @@ export function createStorage({ prefix, format, normalize, version = 1 }) {
 
     /**
      * ファイルから読み込む。体だけの JSON と、書き出し形式の両方を受け付ける。
-     * @returns {{ creature, history: Array|null }}
+     * @returns {{ creature, history: Array|null, simOptions: object|null }}
      */
     fromFileData(text) {
       const data = typeof text === 'string' ? JSON.parse(text) : text;
@@ -102,9 +103,10 @@ export function createStorage({ prefix, format, normalize, version = 1 }) {
         if (data.format !== format) throw new Error(`このファイルは「${data.format}」用です`);
         const creature = normalize(data.creature);
         const history = Array.isArray(data.history) ? data.history : null;
-        return { creature, history };
+        const simOptions = data.simOptions && typeof data.simOptions === 'object' ? data.simOptions : null;
+        return { creature, history, simOptions };
       }
-      return { creature: normalize(data), history: null };
+      return { creature: normalize(data), history: null, simOptions: null };
     },
 
     downloadJSON,

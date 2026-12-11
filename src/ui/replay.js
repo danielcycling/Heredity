@@ -62,7 +62,7 @@ export class ReplayScreen {
 
   load(onlyIfChanged = false) {
     const run = this.app.getRun();
-    const key = `${run ? run.ga.history.length : 0}|${this.selA.value}|${this.selB.value}|${run ? JSON.stringify(run.creature).length : 0}`;
+    const key = `${run ? run.ga.history.length : 0}|${run ? JSON.stringify(run.simOptions) : ""}|${this.selA.value}|${this.selB.value}|${run ? JSON.stringify(run.creature).length : 0}`;
     if (onlyIfChanged && key === this.lastKey && this.player.sims.length) return;
     this.lastKey = key;
     if (!run || run.ga.history.length === 0) {
