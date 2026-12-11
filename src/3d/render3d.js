@@ -316,7 +316,11 @@ export class Player3D {
     this.holdFrames = 0;
     if (this.sims[0]) {
       const c = this.sims[0].centerOfMass();
-      this.orbit.target.set(c.x, 0.3, c.z);
+      // 生き物の大きさに合わせて、見る高さと距離を決める
+      const ys = this.sims[0].built.bones.map((bn) => bn.body.translation().y + bn.localPos.y);
+      const height = Math.max(0.3, Math.max(...ys) - Math.min(...ys) + 0.3);
+      this.orbit.target.set(c.x, c.y, c.z);
+      this.orbit.dist = Math.max(2.4, height * 2.4);
       this.orbit.update();
       this.startLine.position.x = this.sims[0].startX;
     }
@@ -386,6 +390,7 @@ export class Player3D {
         const dz = (c.z - this.orbit.target.z) * 0.12;
         this.orbit.target.x += dx;
         this.orbit.target.z += dz;
+        this.orbit.target.y += (Math.max(0.2, c.y) - this.orbit.target.y) * 0.05;
         this.orbit.update();
         this.stage.follow(this.orbit.target);
       }

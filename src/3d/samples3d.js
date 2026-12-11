@@ -90,10 +90,62 @@ function inchworm() {
   return finish();
 }
 
+/**
+ * 人間：胴体（コア）・頭・腕・脚。片側（z > 0）の手足を書いて左右対称にする。
+ * 角度の向き（z 軸まわり、横から見て反時計回りが＋）：
+ *   股関節 ＋ で脚が前へ、ひざ − で曲がる、ひじ ＋ で前に曲がる
+ * モーターは角度制限の真ん中を中心に振れるので、制限は今の姿勢のまわりにほぼ対称にしてある
+ * （真ん中がずれていると、最初からしゃがみ込んで倒れる）。
+ * 決まったリズムで関節を振るだけなので、じっと立ち続けることはできない。倒れずに前へ進む動きを進化で探す。
+ */
+function human() {
+  const { c, node, bone, set, finish } = builder('人間');
+  // 体の中心線
+  node('pelvis', 0, 0.92, 0);
+  node('neck', 0, 1.42, 0);
+  node('head', 0, 1.68, 0);
+  // 脚（片側）
+  node('hip', 0, 0.92, 0.1);
+  // 足は水平に置き（傾いているとつま先から着地して倒れる）、かかと＋つま先の 2 本にして
+  // 足首を足裏の真ん中に置く。こうすると前後どちらに傾いても支えられる
+  node('knee', 0, 0.5, 0.1);
+  node('ankle', 0, 0.04, 0.1);
+  node('heel', -0.1, 0.04, 0.1);
+  node('toe', 0.16, 0.04, 0.1);
+  // 腕（片側）
+  node('shoulder', 0, 1.4, 0.2);
+  node('elbow', -0.01, 1.12, 0.22);
+  node('hand', 0.03, 0.86, 0.22);
+
+  const spine = bone('pelvis', 'neck', 0.22);
+  const head = bone('neck', 'head', 0.16);
+  const pelvis = bone('pelvis', 'hip', 0.12);
+  const thigh = bone('hip', 'knee', 0.11);
+  const shin = bone('knee', 'ankle', 0.08);
+  const foot = bone('ankle', 'toe', 0.07);
+  const heel = bone('ankle', 'heel', 0.07);
+  const collar = bone('neck', 'shoulder', 0.08);
+  const upperArm = bone('shoulder', 'elbow', 0.07);
+  const forearm = bone('elbow', 'hand', 0.06);
+  c.core = spine;
+
+  set(spine, head, RIGID);
+  set(spine, pelvis, RIGID);
+  set(spine, collar, RIGID);
+  set(pelvis, thigh, { motor: true, axis: 'z', lower: -50, upper: 50 });
+  set(thigh, shin, { motor: true, axis: 'z', lower: -60, upper: 20 });
+  set(shin, foot, { motor: true, axis: 'z', lower: -30, upper: 30 });
+  set(shin, heel, RIGID); // 足首の点で 3 本が集まる：かかとは骨 A（すね）と固定 → すねと一体になる
+  set(collar, upperArm, { motor: true, axis: 'z', lower: -60, upper: 60 });
+  set(upperArm, forearm, { motor: true, axis: 'z', lower: -30, upper: 60 });
+  return finish();
+}
+
 export const SAMPLES3D = [
   legged('四つ足', [-0.3, 0.3]),
   legged('六本足', [-0.35, 0, 0.35], { height: 0.35, halfWidth: 0.14 }),
   inchworm(),
+  human(),
 ];
 
 export function getSample3d(i = 0) {
