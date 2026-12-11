@@ -173,6 +173,10 @@ function show(name) {
 document.querySelectorAll('.tabs button').forEach((b) => {
   b.onclick = () => show(b.dataset.screen);
 });
+window.addEventListener('hashchange', () => {
+  const name = location.hash.slice(1);
+  if (screens[name]) show(name);
+});
 
 function toast(text) {
   const el = document.getElementById('toast');

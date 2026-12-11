@@ -129,8 +129,19 @@ th { color: var(--text-2); font-weight: 500; font-size: 12px; }
 }
 
 @media (max-width: 820px) {
-  header { flex-wrap: wrap; gap: 8px; }
+  header { gap: 12px; padding: 6px 10px; }
+  h1 { font-size: 15px; }
+  .tabs button { padding: 5px 8px; }
+  .screen { padding: 8px 10px; }
   .split { flex-direction: column; }
-  aside { width: auto; }
+  aside { width: auto; overflow: visible; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats b { font-size: 17px; }
+  /* エディタ：ツールバーは横スクロールの1行にして、キャンバスを広く */
+  #screen-editor .toolbar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  #screen-editor .toolbar > * { flex-shrink: 0; }
+  #screen-editor .stage { min-height: 0; height: 52vh; flex: none; }
+  /* 選択中の設定パネルをキャンバスのすぐ下に */
+  #editor-panel { order: -1; }
+  input, select { font-size: 16px; } /* iOS の自動ズーム防止 */
 }

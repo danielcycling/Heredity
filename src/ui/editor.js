@@ -40,6 +40,9 @@ export class Editor {
     this.mode = 'build'; // 'build' | 'move'
     this.drag = null;
     this.hover = null;
+    this.pointers = new Map(); // 画面に触れている指（ピンチ用）
+    this.pinch = null;
+    this.touch = false; // 直近の操作が指かどうか（当たり判定を広げる）
     this.view = { x: 0, y: -60, zoom: 1.5 };
     this.validation = { ok: false, errors: [], badBones: new Set(), badNodes: new Set() };
 
@@ -47,7 +50,12 @@ export class Editor {
     this.canvas.addEventListener('pointerdown', (e) => this.onDown(e));
     this.canvas.addEventListener('pointermove', (e) => this.onMove(e));
     this.canvas.addEventListener('pointerup', (e) => this.onUp(e));
-    this.canvas.addEventListener('pointercancel', () => { this.drag = null; this.draw(); });
+    this.canvas.addEventListener('pointercancel', (e) => {
+      this.pointers.delete(e.pointerId);
+      this.drag = null;
+      this.pinch = null;
+      this.draw();
+    });
     this.canvas.addEventListener('pointerleave', () => { this.hover = null; this.draw(); });
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -166,7 +174,7 @@ export class Editor {
 
   // ---- 当たり判定 ----
   hitNode(p, exceptId) {
-    const r = (NODE_R + 4) / this.view.zoom;
+    const r = (this.touch ? 22 : NODE_R + 4) / this.view.zoom;
     let best = null;
     let bd = Infinity;
     for (const n of this.creature.nodes) {
@@ -186,7 +194,7 @@ export class Editor {
       const c = nodes.get(b.to);
       if (!a || !c) continue;
       const d = distToSegment(p, a, c);
-      const tol = Math.max(b.width / 2, 6 / this.view.zoom);
+      const tol = Math.max(b.width / 2, (this.touch ? 14 : 6) / this.view.zoom);
       if (d < tol && d < bd) { bd = d; best = b; }
     }
     return best;
@@ -196,18 +204,49 @@ export class Editor {
   onDown(e) {
     if (!this.creature) return;
     this.canvas.setPointerCapture(e.pointerId);
+    this.touch = e.pointerType === 'touch';
     const p = this.eventPos(e);
+    this.pointers.set(e.pointerId, p);
+    if (this.pointers.size === 2) {
+      // 2 本指：ピンチで拡大縮小・移動。1 本目の指の操作は取りやめる
+      if (this.drag && this.drag.snapshotTaken) this.undo();
+      this.drag = null;
+      const [a, b] = [...this.pointers.values()];
+      const mid = { sx: (a.sx + b.sx) / 2, sy: (a.sy + b.sy) / 2 };
+      this.pinch = {
+        dist0: Math.hypot(a.sx - b.sx, a.sy - b.sy) || 1,
+        zoom0: this.view.zoom,
+        anchor: this.toWorld(mid.sx, mid.sy),
+      };
+      this.draw();
+      return;
+    }
+    if (this.pointers.size > 2 || this.pinch) return;
     const node = this.hitNode(p);
     const bone = node ? null : this.hitBone(p);
-    this.drag = { start: p, cur: p, node, bone, moved: false, pan: !node && !bone && (e.button === 1 || e.button === 2 || e.shiftKey) };
-    if (this.drag.pan) this.drag.view0 = { ...this.view };
-    if (node && this.mode === 'move') this.drag.snapshotTaken = false;
+    // 何もないところ（または右ボタン・Shift）をドラッグすると画面移動
+    const pan = (!node && !bone) || e.button === 1 || e.button === 2 || e.shiftKey;
+    this.drag = { start: p, cur: p, node: pan ? null : node, bone: pan ? null : bone, moved: false, pan, view0: { ...this.view } };
   }
 
   onMove(e) {
     if (!this.creature) return;
     const p = this.eventPos(e);
+    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p);
+    if (this.pinch) {
+      if (this.pointers.size < 2) return;
+      const [a, b] = [...this.pointers.values()];
+      const dist = Math.hypot(a.sx - b.sx, a.sy - b.sy) || 1;
+      const mid = { sx: (a.sx + b.sx) / 2, sy: (a.sy + b.sy) / 2 };
+      this.view.zoom = Math.min(5, Math.max(0.4, (this.pinch.zoom0 * dist) / this.pinch.dist0));
+      // 指の中点の下に、ピンチ開始時と同じ点が来るようにする
+      this.view.x = this.pinch.anchor.x - (mid.sx - this.canvas.clientWidth / 2) / this.view.zoom;
+      this.view.y = this.pinch.anchor.y - (mid.sy - this.canvas.clientHeight / 2) / this.view.zoom;
+      this.draw();
+      return;
+    }
     if (!this.drag) {
+      if (e.pointerType === 'touch') return;
       const node = this.hitNode(p);
       this.hover = node ? { type: 'node', id: node.id } : (() => {
         const b = this.hitBone(p);
@@ -218,7 +257,7 @@ export class Editor {
       return;
     }
     const d = this.drag;
-    if (Math.hypot(p.sx - d.start.sx, p.sy - d.start.sy) > 4) d.moved = true;
+    if (Math.hypot(p.sx - d.start.sx, p.sy - d.start.sy) > (this.touch ? 8 : 4)) d.moved = true;
     d.cur = p;
     if (d.pan) {
       this.view.x = d.view0.x - (p.sx - d.start.sx) / this.view.zoom;
@@ -234,11 +273,17 @@ export class Editor {
   }
 
   onUp(e) {
+    this.pointers.delete(e.pointerId);
+    if (this.pinch) {
+      // 指がすべて離れるまでピンチ扱い（残った指で点を置いたりしない）
+      if (this.pointers.size === 0) this.pinch = null;
+      return;
+    }
     const d = this.drag;
     this.drag = null;
     if (!d || !this.creature) return;
     const p = this.eventPos(e);
-    if (d.pan) { this.draw(); return; }
+    if (d.pan && d.moved) { this.draw(); return; }
 
     if (d.node && this.mode === 'move') {
       if (d.moved) this.changed();
@@ -474,7 +519,7 @@ export class Editor {
           <li><b>2本の骨が共有する点</b>：関節。クリックでモーターと角度制限を設定</li>
           <li><b>骨をクリック</b>：太さ・密度、コアの指定</li>
           <li>「動かす」モードで点をドラッグして移動</li>
-          <li>Shift＋ドラッグ／右ドラッグで画面移動、ホイールで拡大縮小</li>
+          <li>何もないところをドラッグで画面移動、ホイール（スマホは2本指ピンチ）で拡大縮小</li>
           <li>Delete キーで選択中のものを削除、Ctrl+Z で取り消し</li>
         </ul>`;
       return;
