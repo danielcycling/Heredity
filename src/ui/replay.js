@@ -1,16 +1,15 @@
 // 観察画面：最優秀個体の再生。スロー・早送り、過去の世代との見比べ。
 
-import { Player } from './player.js';
-
 const COLOR_A = '#338ced';
 const COLOR_B = '#e76624';
 
 export class ReplayScreen {
-  constructor(root, app) {
+  /** kit: { createPlayer(canvas, opts) }（2D/3D で違う再生部品） */
+  constructor(root, app, kit) {
     this.root = root;
     this.app = app;
     this.$ = (sel) => root.querySelector(sel);
-    this.player = new Player(this.$('#replay-canvas'), {
+    this.player = kit.createPlayer(this.$('#replay-canvas'), {
       scale: 60,
       onUpdate: () => this.updateButtons(),
     });

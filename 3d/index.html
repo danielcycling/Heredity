@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Heredity 3D — 体を作って進化させる 3D 生物シミュレーター</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header>
+    <h1>Heredity <span class="badge">3D</span></h1>
+    <nav class="tabs" role="tablist">
+      <button data-screen="editor">① 作る</button>
+      <button data-screen="evolve">② 進化させる</button>
+      <button data-screen="replay">③ 観る</button>
+    </nav>
+    <a class="switch" href="../">2D 版へ</a>
+  </header>
+
+  <main>
+    <!-- ① エディタ -->
+    <section id="screen-editor" class="screen">
+      <div class="toolbar">
+        <input id="creature-name" type="text" maxlength="40" aria-label="名前">
+        <div class="seg" role="radiogroup" aria-label="モード">
+          <label><input type="radio" name="editor-mode" value="build" checked><span>作る</span></label>
+          <label><input type="radio" name="editor-mode" value="move"><span>動かす</span></label>
+        </div>
+        <button id="btn-undo" title="Ctrl+Z">取り消し</button>
+        <button id="btn-clear">全消去</button>
+        <button id="btn-fit">全体を表示</button>
+        <button id="btn-mirror" title="z がプラスの側を、反対側にコピーする">左右対称にする</button>
+        <span class="sep"></span>
+        <label>作業面 <select id="plane-kind"></select></label>
+        <button id="plane-minus" title="作業面を 5cm 動かす">−</button>
+        <input id="plane-offset" type="number" step="0.05" value="0" aria-label="作業面の位置(m)">
+        <button id="plane-plus" title="作業面を 5cm 動かす">＋</button>
+        <span class="sep"></span>
+        <button data-view="side">横</button>
+        <button data-view="front">前</button>
+        <button data-view="top">上</button>
+        <button data-view="iso">斜め</button>
+        <span class="sep"></span>
+        <select id="sample-select" aria-label="サンプル"></select>
+        <select id="library-select" aria-label="保存した体"></select>
+        <button id="btn-save">保存</button>
+        <button id="btn-delete-saved" title="同じ名前で保存した体を削除">保存を削除</button>
+        <button id="btn-export">書き出し</button>
+        <button id="btn-import">読み込み</button>
+      </div>
+      <div class="split">
+        <div class="stage"><canvas id="editor-canvas"></canvas></div>
+        <aside>
+          <div id="editor-stats" class="muted"></div>
+          <div id="editor-errors" class="errors"></div>
+          <div id="editor-panel" class="panel"></div>
+          <div class="legend">
+            <span><i style="background:#338ced"></i>コア</span>
+            <span><i style="background:#e76624"></i>モーター関節</span>
+            <span><i style="background:#8b949e"></i>関節</span>
+            <span><i style="background:#338ced;opacity:.4"></i>作業面</span>
+            <span><i style="background:#eb6263"></i>問題あり</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ② 進化 -->
+    <section id="screen-evolve" class="screen">
+      <div class="toolbar">
+        <button id="evo-start" class="primary">開始</button>
+        <button id="evo-pause">一時停止</button>
+        <button id="evo-reset">リセット</button>
+        <span id="evo-creature" class="muted"></span>
+        <span id="stat-speed" class="muted"></span>
+      </div>
+      <div id="evo-stale" class="message warn" hidden>体が編集されています。「開始」を押すと、今の体で新しく進化を始めます（これまでの記録は消えます）。</div>
+      <div id="evo-message" class="message" hidden></div>
+      <div class="stats">
+        <div><span>世代</span><b id="stat-gen">—</b></div>
+        <div><span>最高（最新世代）</span><b id="stat-best">—</b></div>
+        <div><span>平均（最新世代）</span><b id="stat-avg">—</b></div>
+        <div><span>これまでの最高</span><b id="stat-ever">—</b></div>
+      </div>
+      <div class="split">
+        <div class="col">
+          <div class="card chart-card">
+            <div class="card-head">
+              <h3>適応度の推移</h3>
+              <div class="legend">
+                <span><i style="background:#338ced"></i>最高</span>
+                <span><i style="background:#e76624"></i>平均</span>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="chart"></canvas>
+              <div id="chart-tip" class="tooltip" hidden></div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>これまでの最優秀（プレビュー）</h3>
+            <div class="preview-wrap"><canvas id="evolve-preview" class="preview"></canvas></div>
+          </div>
+        </div>
+        <aside>
+          <details class="card">
+            <summary>詳細設定</summary>
+            <div id="evo-settings" class="form"></div>
+          </details>
+          <div class="card">
+            <h3>最近の世代</h3>
+            <table id="evo-table">
+              <thead><tr><th>世代</th><th>最高(m)</th><th>平均(m)</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ③ 観察 -->
+    <section id="screen-replay" class="screen">
+      <div class="toolbar">
+        <button id="replay-play" class="primary">再生</button>
+        <button id="replay-restart">最初から</button>
+        <label>速さ
+          <select id="replay-speed">
+            <option value="0.25">0.25×</option>
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="2">2×</option>
+            <option value="4">4×</option>
+            <option value="8">8×</option>
+          </select>
+        </label>
+        <label class="check"><input id="replay-loop" type="checkbox" checked> くり返す</label>
+        <span class="sep"></span>
+        <label><span class="dot" style="background:#338ced"></span>A <select id="replay-a"></select></label>
+        <label><span class="dot" style="background:#e76624"></span>B（比較） <select id="replay-b"></select></label>
+      </div>
+      <p id="replay-empty" class="message">まだ進化の記録がありません。「② 進化させる」で開始してください。</p>
+      <div class="stage tall"><canvas id="replay-canvas"></canvas></div>
+    </section>
+  </main>
+
+  <div id="toast" hidden></div>
+  <script type="module" src="../src/3d/main3d.js"></script>
+</body>
+</html>

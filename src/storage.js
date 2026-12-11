@@ -1,12 +1,7 @@
 // 保存：localStorage と JSON ファイルの書き出し・読み込み。
+// createStorage で保存先の名前と体データの正規化関数を変えられる（2D / 3D で別々に保存する）。
 
-import { normalize } from './model/creature.js';
-
-const KEY_CURRENT = 'heredity.current';
-const KEY_LIBRARY = 'heredity.library';
-const KEY_RUN = 'heredity.run';
-export const FORMAT = 'heredity';
-export const VERSION = 1;
+import { normalize as normalize2d } from './model/creature.js';
 
 function getStore(store) {
   if (store) return store;
@@ -40,73 +35,82 @@ function writeJSON(store, key, value) {
   }
 }
 
-/** 編集中の体 */
-export function saveCurrent(creature, store) {
-  return writeJSON(store, KEY_CURRENT, creature);
-}
-
-export function loadCurrent(store) {
-  const raw = readJSON(store, KEY_CURRENT, null);
-  if (!raw) return null;
-  try {
-    return normalize(raw);
-  } catch {
-    return null;
-  }
-}
-
-/** 名前付きで保存した体の一覧 { [name]: creature } */
-export function listLibrary(store) {
-  return readJSON(store, KEY_LIBRARY, {});
-}
-
-export function saveToLibrary(creature, store) {
-  const lib = listLibrary(store);
-  lib[creature.name] = creature;
-  return writeJSON(store, KEY_LIBRARY, lib);
-}
-
-export function deleteFromLibrary(name, store) {
-  const lib = listLibrary(store);
-  delete lib[name];
-  return writeJSON(store, KEY_LIBRARY, lib);
-}
-
-/** 進化の結果（体＋世代ごとの最優秀） */
-export function saveRun(run, store) {
-  return writeJSON(store, KEY_RUN, run);
-}
-
-export function loadRun(store) {
-  return readJSON(store, KEY_RUN, null);
-}
-
-/** ファイルに書き出す内容を作る */
-export function toFileData(creature, history = null) {
-  const data = { format: FORMAT, version: VERSION, creature };
-  if (history && history.length) {
-    data.history = history.map((h) => ({
-      generation: h.generation,
-      best: h.best,
-      avg: h.avg,
-      bestGenome: h.bestGenome,
-    }));
-  }
-  return data;
-}
-
 /**
- * ファイルから読み込む。体だけの JSON と、書き出し形式の両方を受け付ける。
- * @returns {{ creature, history: Array|null }}
+ * @param prefix    localStorage のキーの頭（例 'heredity'）
+ * @param format    書き出しファイルの format 欄
+ * @param normalize 体データの正規化（壊れていれば例外）
  */
-export function fromFileData(text) {
-  const data = typeof text === 'string' ? JSON.parse(text) : text;
-  if (data && data.format === FORMAT) {
-    const creature = normalize(data.creature);
-    const history = Array.isArray(data.history) ? data.history : null;
-    return { creature, history };
-  }
-  return { creature: normalize(data), history: null };
+export function createStorage({ prefix, format, normalize, version = 1 }) {
+  const KEY_CURRENT = `${prefix}.current`;
+  const KEY_LIBRARY = `${prefix}.library`;
+  const KEY_RUN = `${prefix}.run`;
+
+  const api = {
+    FORMAT: format,
+    VERSION: version,
+
+    /** 編集中の体 */
+    saveCurrent: (creature, store) => writeJSON(store, KEY_CURRENT, creature),
+    loadCurrent(store) {
+      const raw = readJSON(store, KEY_CURRENT, null);
+      if (!raw) return null;
+      try {
+        return normalize(raw);
+      } catch {
+        return null;
+      }
+    },
+
+    /** 名前付きで保存した体の一覧 { [name]: creature } */
+    listLibrary: (store) => readJSON(store, KEY_LIBRARY, {}),
+    saveToLibrary(creature, store) {
+      const lib = api.listLibrary(store);
+      lib[creature.name] = creature;
+      return writeJSON(store, KEY_LIBRARY, lib);
+    },
+    deleteFromLibrary(name, store) {
+      const lib = api.listLibrary(store);
+      delete lib[name];
+      return writeJSON(store, KEY_LIBRARY, lib);
+    },
+
+    /** 進化の結果（体＋GA の状態） */
+    saveRun: (run, store) => writeJSON(store, KEY_RUN, run),
+    loadRun: (store) => readJSON(store, KEY_RUN, null),
+
+    /** ファイルに書き出す内容を作る */
+    toFileData(creature, history = null) {
+      const data = { format, version, creature };
+      if (history && history.length) {
+        data.history = history.map((h) => ({
+          generation: h.generation,
+          best: h.best,
+          avg: h.avg,
+          bestGenome: h.bestGenome,
+        }));
+      }
+      return data;
+    },
+
+    /**
+     * ファイルから読み込む。体だけの JSON と、書き出し形式の両方を受け付ける。
+     * @returns {{ creature, history: Array|null }}
+     */
+    fromFileData(text) {
+      const data = typeof text === 'string' ? JSON.parse(text) : text;
+      if (data && typeof data.format === 'string' && data.creature) {
+        if (data.format !== format) throw new Error(`このファイルは「${data.format}」用です`);
+        const creature = normalize(data.creature);
+        const history = Array.isArray(data.history) ? data.history : null;
+        return { creature, history };
+      }
+      return { creature: normalize(data), history: null };
+    },
+
+    downloadJSON,
+    pickJSONFile,
+  };
+  return api;
 }
 
 export function downloadJSON(filename, data) {
@@ -134,3 +138,10 @@ export function pickJSONFile() {
     input.click();
   });
 }
+
+// 2D 版の既定の保存先
+const storage2d = createStorage({ prefix: 'heredity', format: 'heredity', normalize: normalize2d });
+export const {
+  FORMAT, VERSION, saveCurrent, loadCurrent, listLibrary, saveToLibrary, deleteFromLibrary,
+  saveRun, loadRun, toFileData, fromFileData,
+} = storage2d;

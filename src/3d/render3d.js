@@ -1,0 +1,403 @@
+// 3D 描画（Three.js）：シーン、軌道カメラ、生き物の表示、再生部品 Player3D。
+
+import * as THREE from '../../vendor/three/three.module.js';
+import { Simulation3D, initPhysics, boneTransform, jointWorldPosition } from './physics3d.js';
+
+export { THREE };
+
+export const COLORS3D = {
+  sky: 0x14171c,
+  ground: 0x2a3038,
+  grid: 0x3a424c,
+  bone: 0xc9d1d9,
+  core: 0x338ced,
+  ghost: 0xe76624,
+  motor: 0xe76624,
+  joint: 0x8b949e,
+  start: 0x0aac23,
+  bad: 0xeb6263,
+  select: 0xf2a600,
+};
+
+/** 球座標のカメラ（自前の軌道操作用） */
+export class OrbitCam {
+  constructor(camera, target = new THREE.Vector3(0, 0.3, 0)) {
+    this.camera = camera;
+    this.target = target.clone();
+    this.yaw = -0.6; // 水平の角度
+    this.pitch = 0.35; // 見下ろす角度
+    this.dist = 2.5;
+    this.update();
+  }
+
+  rotate(dx, dy) {
+    this.yaw -= dx * 0.008;
+    this.pitch = Math.max(-0.2, Math.min(1.5, this.pitch + dy * 0.008));
+    this.update();
+  }
+
+  zoom(f) {
+    this.dist = Math.max(0.3, Math.min(60, this.dist * f));
+    this.update();
+  }
+
+  /** 画面上の移動量(px)ぶん、視点の中心を動かす */
+  pan(dx, dy, viewHeight) {
+    const scale = (2 * this.dist * Math.tan((this.camera.fov * Math.PI) / 360)) / viewHeight;
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1);
+    this.target.addScaledVector(right, -dx * scale).addScaledVector(up, dy * scale);
+    this.update();
+  }
+
+  set(yaw, pitch, dist) {
+    this.yaw = yaw;
+    this.pitch = pitch;
+    if (dist) this.dist = dist;
+    this.update();
+  }
+
+  update() {
+    const c = Math.cos(this.pitch);
+    this.camera.position.set(
+      this.target.x + this.dist * c * Math.sin(this.yaw),
+      this.target.y + this.dist * Math.sin(this.pitch),
+      this.target.z + this.dist * c * Math.cos(this.yaw),
+    );
+    this.camera.lookAt(this.target);
+    this.camera.updateMatrixWorld();
+  }
+}
+
+/** 背景・地面・光をそろえたシーン */
+export function createStage(canvas, { groundSize = 400 } = {}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(COLORS3D.sky);
+  scene.fog = new THREE.Fog(COLORS3D.sky, 12, 40);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.02, 200);
+
+  scene.add(new THREE.HemisphereLight(0xdde6f0, 0x20252b, 1.4));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(3, 6, 4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  const sc = sun.shadow.camera;
+  sc.left = -3; sc.right = 3; sc.top = 3; sc.bottom = -3; sc.near = 0.5; sc.far = 20;
+  scene.add(sun);
+  scene.add(sun.target);
+
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(groundSize, groundSize),
+    new THREE.MeshStandardMaterial({ color: COLORS3D.ground, roughness: 1 }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+  const grid = new THREE.GridHelper(groundSize, groundSize, COLORS3D.grid, COLORS3D.grid);
+  grid.position.y = 0.001;
+  grid.material.transparent = true;
+  grid.material.opacity = 0.6;
+  scene.add(grid);
+
+  const stage = {
+    renderer, scene, camera, sun, ground, grid,
+    /** 光と影を、見ている場所に合わせて動かす */
+    follow(p) {
+      sun.position.set(p.x + 3, 6, p.z + 4);
+      sun.target.position.set(p.x, 0, p.z);
+    },
+    resize() {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (!w || !h) return false;
+      const size = renderer.getSize(new THREE.Vector2());
+      if (size.x !== w || size.y !== h) {
+        renderer.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      }
+      return true;
+    },
+    render() {
+      if (stage.resize()) renderer.render(scene, camera);
+    },
+    dispose() {
+      renderer.dispose();
+    },
+  };
+  return stage;
+}
+
+/**
+ * マウス・タッチで視点を動かす。
+ *   ・左ドラッグ／1 本指：回転（opts.leftRotates が false なら呼び出し側に任せる）
+ *   ・右ドラッグ／Shift＋ドラッグ／2 本指：移動、ピンチ・ホイール：拡大縮小
+ */
+export function attachOrbitInput(canvas, orbit, { leftRotates = true, onChange = () => {} } = {}) {
+  const pointers = new Map();
+  let mode = null;
+  let last = null;
+  let pinch = null;
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    orbit.zoom(Math.exp(e.deltaY * 0.0012));
+    onChange();
+  }, { passive: false });
+  canvas.addEventListener('pointerdown', (e) => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+      mode = 'pinch';
+      return;
+    }
+    if (e.button === 2 || e.shiftKey) mode = 'pan';
+    else if (e.button === 1) mode = 'pan';
+    else mode = leftRotates ? 'rotate' : null;
+    if (mode) canvas.setPointerCapture(e.pointerId);
+    last = { x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (mode === 'pinch' && pointers.size >= 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (pinch.d > 0) orbit.zoom(pinch.d / d);
+      // 2 本指で動かすと回転
+      orbit.rotate(mid.x - pinch.mid.x, mid.y - pinch.mid.y);
+      pinch = { d, mid };
+      onChange();
+      return;
+    }
+    if (!mode || mode === 'pinch' || !last) return;
+    const dx = e.clientX - last.x;
+    const dy = e.clientY - last.y;
+    last = { x: e.clientX, y: e.clientY };
+    if (mode === 'rotate') orbit.rotate(dx, dy);
+    else if (mode === 'pan') orbit.pan(dx, dy, canvas.clientHeight);
+    onChange();
+  });
+  const end = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0) {
+      mode = null;
+      pinch = null;
+      last = null;
+    }
+  };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+  return {
+    /** 呼び出し側（エディタ）が、空白のドラッグを回転に回したいときに使う */
+    beginRotate(e) {
+      mode = 'rotate';
+      last = { x: e.clientX, y: e.clientY };
+    },
+    get pinching() {
+      return mode === 'pinch';
+    },
+  };
+}
+
+const capsuleCache = new Map();
+function capsuleGeometry(radius, length) {
+  const key = `${radius.toFixed(4)}|${length.toFixed(4)}`;
+  if (!capsuleCache.has(key)) capsuleCache.set(key, new THREE.CapsuleGeometry(radius, length, 6, 14));
+  return capsuleCache.get(key);
+}
+
+/** シミュレーション中の生き物を表示する */
+export class CreatureView {
+  constructor(scene, built, { color = COLORS3D.core, ghost = false } = {}) {
+    this.scene = scene;
+    this.built = built;
+    this.group = new THREE.Group();
+    const opacity = ghost ? 0.35 : 1;
+    const mat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, transparent: ghost, opacity, depthWrite: !ghost });
+    this.boneMat = mat(ghost ? color : COLORS3D.bone);
+    this.coreMat = mat(color);
+    this.motorMat = mat(COLORS3D.motor);
+    this.jointMat = mat(COLORS3D.joint);
+    this.boneMeshes = built.bones.map((b) => {
+      const m = new THREE.Mesh(capsuleGeometry(b.width / 2, b.length), b.isCore ? this.coreMat : this.boneMat);
+      m.castShadow = !ghost;
+      this.group.add(m);
+      return m;
+    });
+    this.jointMeshes = built.joints.map((j) => {
+      // 骨より少しだけ太くして、表面のちらつきを防ぐ
+      const r = Math.max(...[j.def.boneA, j.def.boneB].map((id) => built.bones.find((b) => b.id === id).width)) / 2 + 0.008;
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), j.def.motor ? this.motorMat : this.jointMat);
+      this.group.add(m);
+      return m;
+    });
+    scene.add(this.group);
+    this.update();
+  }
+
+  update() {
+    this.built.bones.forEach((b, i) => {
+      const { pos, rot } = boneTransform(b);
+      this.boneMeshes[i].position.set(pos.x, pos.y, pos.z);
+      this.boneMeshes[i].quaternion.set(rot.x, rot.y, rot.z, rot.w);
+    });
+    this.built.joints.forEach((j, i) => {
+      const p = jointWorldPosition(j);
+      this.jointMeshes[i].position.set(p.x, p.y, p.z);
+    });
+  }
+
+  dispose() {
+    this.scene.remove(this.group);
+    this.group.traverse((o) => {
+      if (o.isMesh && o.geometry.type === 'SphereGeometry') o.geometry.dispose();
+    });
+    for (const m of [this.boneMat, this.coreMat, this.motorMat, this.jointMat]) m.dispose();
+  }
+}
+
+/** 2D 版の Player と同じ使い方の 3D 再生部品 */
+export class Player3D {
+  constructor(canvas, opts = {}) {
+    this.canvas = canvas;
+    this.speed = 1;
+    this.loop = opts.loop ?? true;
+    this.onUpdate = opts.onUpdate || (() => {});
+    this.sims = [];
+    this.views = [];
+    this.entries = [];
+    this.playing = false;
+    this.acc = 0;
+    this.holdFrames = 0;
+    this.raf = 0;
+    this.tick = this.tick.bind(this);
+    this.stage = createStage(canvas);
+    this.orbit = new OrbitCam(this.stage.camera);
+    this.orbit.set(-0.5, 0.3, 2.6);
+    attachOrbitInput(canvas, this.orbit, { onChange: () => this.draw() });
+    // 左上の文字
+    const parent = canvas.parentElement;
+    if (getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
+    this.label = document.createElement('div');
+    this.label.className = 'overlay-label';
+    parent.appendChild(this.label);
+    // スタートライン
+    const line = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.02, 6),
+      new THREE.MeshBasicMaterial({ color: COLORS3D.start, transparent: true, opacity: 0.8 }),
+    );
+    line.rotation.x = -Math.PI / 2;
+    line.position.y = 0.002;
+    this.startLine = line;
+    this.stage.scene.add(line);
+  }
+
+  async load(entries) {
+    await initPhysics();
+    this.entries = entries;
+    this.restart();
+  }
+
+  restart() {
+    this.disposeSims();
+    this.sims = this.entries.map((e) => new Simulation3D(e.creature, e.genome));
+    this.views = this.sims.map((s, i) => new CreatureView(this.stage.scene, s.built, {
+      color: i === 0 ? COLORS3D.core : COLORS3D.ghost,
+      ghost: i > 0,
+    }));
+    this.acc = 0;
+    this.holdFrames = 0;
+    if (this.sims[0]) {
+      const c = this.sims[0].centerOfMass();
+      this.orbit.target.set(c.x, 0.3, c.z);
+      this.orbit.update();
+      this.startLine.position.x = this.sims[0].startX;
+    }
+    this.draw();
+    this.onUpdate(this);
+  }
+
+  disposeSims() {
+    for (const v of this.views) v.dispose();
+    for (const s of this.sims) s.dispose();
+    this.views = [];
+    this.sims = [];
+  }
+
+  clear() {
+    this.entries = [];
+    this.disposeSims();
+    this.draw();
+  }
+
+  play() {
+    if (this.playing) return;
+    this.playing = true;
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  pause() {
+    this.playing = false;
+    cancelAnimationFrame(this.raf);
+  }
+
+  toggle() {
+    if (this.playing) this.pause();
+    else this.play();
+  }
+
+  get done() {
+    return this.sims.length > 0 && this.sims.every((s) => s.done);
+  }
+
+  tick() {
+    if (!this.playing) return;
+    if (this.sims.length) {
+      if (this.done) {
+        if (this.loop && ++this.holdFrames > 90) this.restart();
+      } else {
+        this.acc += this.speed;
+        while (this.acc >= 1) {
+          this.acc -= 1;
+          for (const s of this.sims) s.step();
+        }
+      }
+      this.draw();
+      this.onUpdate(this);
+    }
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  draw() {
+    const main = this.sims[0];
+    if (main) {
+      for (const v of this.views) v.update();
+      const c = main.centerOfMass();
+      if (Number.isFinite(c.x)) {
+        // カメラは主役の重心を追う
+        const dx = (c.x - this.orbit.target.x) * 0.12;
+        const dz = (c.z - this.orbit.target.z) * 0.12;
+        this.orbit.target.x += dx;
+        this.orbit.target.z += dz;
+        this.orbit.update();
+        this.stage.follow(this.orbit.target);
+      }
+    }
+    this.stage.render();
+    this.label.innerHTML = main
+      ? this.sims.map((s, i) => {
+          const e = this.entries[i];
+          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : ''].filter(Boolean).join('・');
+          const color = i === 0 ? '#338ced' : '#e76624';
+          return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　距離 ${s.distance.toFixed(2)}m${s.done ? `　→ 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}</div>`;
+        }).join('')
+      : '<div class="muted">再生する個体がありません</div>';
+  }
+}

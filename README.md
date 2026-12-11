@@ -5,12 +5,23 @@
 
 設計は [DESIGN.md](DESIGN.md) を参照してください。
 
+- **2D 版**：`index.html`（公開 URL の直下）
+- **3D 版**：`3d/index.html`（公開 URL の `3d/`）。物理は [Rapier](https://rapier.rs/)、描画は [Three.js](https://threejs.org/)
+
 ## 遊び方
 
 1. **① 作る**：何もないところをクリックして点を置き、点から点へドラッグして骨を作ります。2本の骨が共有する点が関節です。関節をクリックしてモーターと角度制限、骨をクリックしてコア（胴体）を指定します。サンプルから始めることもできます。
 2. **② 進化させる**：「開始」で進化が始まります。世代ごとの最高・平均とグラフ、これまでの最優秀のプレビューが表示されます。
 3. **③ 観る**：世代ごとの最優秀を再生します。スロー・早送り、2つの世代の重ね合わせ比較ができます。
 4. 体を直して、また進化させます。
+
+### 3D 版の作り方
+
+- 青い **作業面** の上に点を置きます。作業面は「側面・床・正面」の向きと位置（−／＋ボタン）を切り替えられます
+- 点からドラッグすると、その点を通る作業面の上に骨を引きます。点を選ぶと x・y・z を数値で直せます
+- 関節では **振る向き**（前後・左右・ひねる）、モーター、角度制限を設定します。モーターなしで下限＝上限にすると固定になります
+- 片側（z がプラスの側）を作って **左右対称にする** を押すと、反対側ができます
+- 何もないところをドラッグで視点を回転、右ドラッグ／Shift＋ドラッグで移動、ホイール／2本指で拡大縮小
 
 ## ローカルで動かす
 
@@ -36,4 +47,6 @@ npm test   # = node --test "tests/*.test.js"
 
 ## ライセンス表記
 
-`vendor/planck.mjs` は Planck.js 1.5.1（MIT License、`vendor/PLANCK_LICENSE`）です。
+- `vendor/planck.mjs`：Planck.js 1.5.1（MIT License、`vendor/PLANCK_LICENSE`）
+- `vendor/rapier/rapier.mjs`：Rapier 3D 0.21.0（`@dimforge/rapier3d-compat`、Apache License 2.0、`vendor/rapier/LICENSE`）
+- `vendor/three/`：Three.js r187（MIT License、`vendor/three/LICENSE`）

@@ -1,11 +1,10 @@
 // 進化画面：GA を回し、世代・最高記録・平均とグラフを表示する。
 
 import { GA_DEFAULTS, SIM_DEFAULTS, defaultWorkerCount } from '../config.js';
-import { validate, motorJoints, clone, sameBody } from '../model/creature.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
-import { EvalPool } from '../worker/pool.js';
 import { FitnessChart } from './chart.js';
-import { Player } from './player.js';
+
+const clone = (x) => JSON.parse(JSON.stringify(x));
 
 const FIELDS = [
   { k: 'populationSize', label: '個体数', min: 4, max: 2000, step: 1, int: true },
@@ -22,10 +21,12 @@ export class EvolveScreen {
   /**
    * app: { getCreature(), getRun(), setRun(run), saveRun() }
    * run: { creature, simOptions, ga: GeneticAlgorithm }
+   * kit: 2D/3D で違う部分 { validate, motorCount, sameBody, createPool(size), createPlayer(canvas, opts) }
    */
-  constructor(root, app) {
+  constructor(root, app, kit) {
     this.root = root;
     this.app = app;
+    this.kit = kit;
     this.running = false;
     this.pool = null;
     this.poolSize = 0;
@@ -33,7 +34,7 @@ export class EvolveScreen {
 
     this.$ = (sel) => root.querySelector(sel);
     this.chart = new FitnessChart(this.$('#chart'), this.$('#chart-tip'));
-    this.player = new Player(this.$('#evolve-preview'), { scale: 45 });
+    this.player = kit.createPlayer(this.$('#evolve-preview'), { scale: 45 });
     this.previewGen = -1;
 
     this.$('#evo-start').onclick = () => this.start();
@@ -72,13 +73,13 @@ export class EvolveScreen {
   /** 体が編集されて、今の進化結果と合わなくなったか */
   isStale() {
     const run = this.app.getRun();
-    return !!run && !sameBody(run.creature, this.app.getCreature());
+    return !!run && !this.kit.sameBody(run.creature, this.app.getCreature());
   }
 
   ensurePool() {
     if (!this.pool || this.poolSize !== this.settings.workers) {
       if (this.pool) this.pool.terminate();
-      this.pool = new EvalPool(this.settings.workers);
+      this.pool = this.kit.createPool(this.settings.workers);
       this.poolSize = this.settings.workers;
     }
     return this.pool;
@@ -86,12 +87,12 @@ export class EvolveScreen {
 
   newRun() {
     const creature = clone(this.app.getCreature());
-    const v = validate(creature);
+    const v = this.kit.validate(creature);
     if (!v.ok) {
       this.showMessage('体に問題があります。エディタで直してください：' + v.errors.map((e) => e.message).join(' / '), true);
       return null;
     }
-    const motors = motorJoints(creature).length;
+    const motors = this.kit.motorCount(creature);
     const ga = new GeneticAlgorithm(motors, {
       populationSize: this.settings.populationSize,
       eliteCount: this.settings.eliteCount,

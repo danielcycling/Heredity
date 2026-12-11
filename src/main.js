@@ -5,7 +5,10 @@ import { EvolveScreen } from './ui/evolve.js';
 import { ReplayScreen } from './ui/replay.js';
 import { SAMPLES, getSample } from './samples.js';
 import { GeneticAlgorithm } from './ga/ga.js';
-import { motorJoints, emptyCreature, sameBody } from './model/creature.js';
+import { motorJoints, emptyCreature, sameBody, validate } from './model/creature.js';
+import { EvalPool } from './worker/pool.js';
+import { evaluate } from './physics/simulate.js';
+import { Player } from './ui/player.js';
 import * as storage from './storage.js';
 
 const state = {
@@ -148,8 +151,15 @@ document.getElementById('btn-import').onclick = async () => {
 };
 
 // ---- 進化・観察 ----
-const evolve = new EvolveScreen(document.getElementById('screen-evolve'), app);
-const replay = new ReplayScreen(document.getElementById('screen-replay'), app);
+const kit = {
+  validate,
+  sameBody,
+  motorCount: (c) => motorJoints(c).length,
+  createPool: (size) => new EvalPool(size, { workerUrl: new URL('./worker/evalWorker.js', import.meta.url), evaluate }),
+  createPlayer: (canvas, opts) => new Player(canvas, opts),
+};
+const evolve = new EvolveScreen(document.getElementById('screen-evolve'), app, kit);
+const replay = new ReplayScreen(document.getElementById('screen-replay'), app, kit);
 
 // ---- タブ ----
 const screens = {

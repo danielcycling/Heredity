@@ -1,19 +1,22 @@
 // Worker のプール。個体群を Worker の数に分けて並列に評価する。
-// Worker が使えない環境ではメインスレッドで評価する。
-
-import { evaluate } from '../physics/simulate.js';
+// Worker が使えない環境ではメインスレッドで評価する。2D・3D 共通。
+//
+//   new EvalPool(size, { workerUrl, evaluate })
+//     workerUrl: 評価用 Worker のスクリプト（module worker）
+//     evaluate(creature, genome, options) → { fitness } またはその Promise（フォールバック用）
 
 let jobCounter = 0;
 
 export class EvalPool {
-  constructor(size) {
+  constructor(size, { workerUrl, evaluate }) {
     this.size = Math.max(1, size | 0);
+    this.evaluate = evaluate;
     this.workers = [];
     this.fallback = typeof Worker === 'undefined';
     if (!this.fallback) {
       try {
         for (let i = 0; i < this.size; i++) {
-          this.workers.push(new Worker(new URL('./evalWorker.js', import.meta.url), { type: 'module' }));
+          this.workers.push(new Worker(workerUrl, { type: 'module' }));
         }
       } catch (err) {
         console.warn('Worker を起動できなかったのでメインスレッドで評価します', err);
@@ -28,7 +31,7 @@ export class EvalPool {
     if (this.fallback || this.workers.length === 0) {
       const out = [];
       for (let i = 0; i < genomes.length; i++) {
-        out.push(evaluate(creature, genomes[i], options).fitness);
+        out.push((await this.evaluate(creature, genomes[i], options)).fitness);
         // UI を固めないよう、ときどき処理を返す
         if (i % 10 === 9) await new Promise((r) => setTimeout(r, 0));
       }

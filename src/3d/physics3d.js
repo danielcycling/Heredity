@@ -1,0 +1,404 @@
+// 3D 版の物理（Rapier）。体の JSON → ワールドの組み立てと、1 個体の評価。
+//
+// 骨 1 本 = 剛体 1 つ（カプセル）。関節は RevoluteJoint（ヒンジ）。
+// すべての剛体を「回転なし」で作り、形はコライダー側を回して表す。こうすると組み立て時に
+// 全剛体の座標系がそろうので、関節の角度 0 ＝ 組み立てた時の姿勢 になる。
+
+import RAPIER from '../../vendor/rapier/rapier.mjs';
+import { PHYSICS3D as P, AXES } from './config3d.js';
+import { GENES_PER_JOINT, SIM_DEFAULTS } from '../config.js';
+import { nodeMap, boneLength3d } from './creature3d.js';
+
+export { RAPIER };
+
+const DEG = Math.PI / 180;
+// 衝突グループ（上位 16bit = 所属, 下位 16bit = ぶつかる相手）
+const GROUP_GROUND = (0x0001 << 16) | 0xffff;
+const GROUP_CREATURE = (0x0002 << 16) | 0x0001; // 地面とだけぶつかる（自己衝突なし）
+
+let ready = null;
+/** Rapier（WebAssembly）の初期化。使う前に一度 await する */
+export function initPhysics() {
+  if (!ready) {
+    // 古い呼び出し方への警告が出ないよう、引数なしで呼ぶ
+    ready = RAPIER.init();
+  }
+  return ready;
+}
+
+/** y 軸を単位ベクトル d に向ける四元数 */
+export function quatFromY(d) {
+  const w = 1 + d.y;
+  if (w < 1e-8) return { x: 1, y: 0, z: 0, w: 0 }; // 真下向き：x 軸まわりに 180 度
+  const q = { x: d.z, y: 0, z: -d.x, w };
+  const n = Math.hypot(q.x, q.y, q.z, q.w);
+  return { x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n };
+}
+
+/** 一番低い点（骨の太さ込み）が地面に触れ、重心が x=z=0 に来るようにするずらし量 */
+export function spawnOffset3d(creature) {
+  const nodes = nodeMap(creature);
+  let minY = Infinity;
+  let sx = 0;
+  let sz = 0;
+  let sw = 0;
+  for (const b of creature.bones) {
+    const a = nodes.get(b.from);
+    const c = nodes.get(b.to);
+    if (!a || !c) continue;
+    minY = Math.min(minY, a.y - b.width / 2, c.y - b.width / 2);
+    const m = boneLength3d(creature, b, nodes) * b.width * b.width * b.density;
+    sx += ((a.x + c.x) / 2) * m;
+    sz += ((a.z + c.z) / 2) * m;
+    sw += m;
+  }
+  if (!Number.isFinite(minY)) return { x: 0, y: 0, z: 0 };
+  return { x: sw ? -sx / sw : 0, y: -minY + P.spawnClearance, z: sw ? -sz / sw : 0 };
+}
+
+/** 動かない関節（モーターなし・下限＝上限）でつながった骨をまとめる。戻り値: 骨ID → グループ番号 */
+export function rigidGroups(creature) {
+  const parent = new Map(creature.bones.map((b) => [b.id, b.id]));
+  const find = (x) => {
+    while (parent.get(x) !== x) {
+      parent.set(x, parent.get(parent.get(x)));
+      x = parent.get(x);
+    }
+    return x;
+  };
+  for (const j of creature.joints) {
+    if (!j.motor && j.lower === j.upper && parent.has(j.boneA) && parent.has(j.boneB)) {
+      parent.set(find(j.boneA), find(j.boneB));
+    }
+  }
+  const ids = new Map();
+  const out = new Map();
+  for (const b of creature.bones) {
+    const r = find(b.id);
+    if (!ids.has(r)) ids.set(r, ids.size);
+    out.set(b.id, ids.get(r));
+  }
+  return out;
+}
+
+export function buildWorld3d(creature) {
+  const world = new RAPIER.World({ x: 0, y: P.gravity, z: 0 });
+  world.timestep = P.dt;
+  world.numSolverIterations = P.solverIterations;
+  world.numInternalPgsIterations = P.internalPgsIterations;
+
+  const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+  const ground = world.createCollider(
+    RAPIER.ColliderDesc.cuboid(5000, 0.5, 5000).setFriction(P.groundFriction).setCollisionGroups(GROUP_GROUND),
+    groundBody,
+  );
+
+  const nodes = nodeMap(creature);
+  const off = spawnOffset3d(creature);
+  const toWorld = (n) => ({ x: n.x + off.x, y: n.y + off.y, z: n.z + off.z });
+
+  // 骨ごとの形
+  const shapes = creature.bones.map((b) => {
+    const p1 = toWorld(nodes.get(b.from));
+    const p2 = toWorld(nodes.get(b.to));
+    const len = Math.hypot(p2.x - p1.x, p2.y - p1.y, p2.z - p1.z);
+    const dir = { x: (p2.x - p1.x) / len, y: (p2.y - p1.y) / len, z: (p2.z - p1.z) / len };
+    const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2, z: (p1.z + p2.z) / 2 };
+    const vol = Math.PI * (b.width / 2) ** 2 * len;
+    return { bone: b, len, mid, rot: quatFromY(dir), mass: vol * b.density };
+  });
+
+  // 固定の関節でつながった骨は 1 つの剛体にまとめる（関節がしならないように）
+  const groupOf = rigidGroups(creature);
+  const groupBodies = new Map();
+  for (const sh of shapes) {
+    const g = groupOf.get(sh.bone.id);
+    if (!groupBodies.has(g)) groupBodies.set(g, { members: [], m: 0, x: 0, y: 0, z: 0 });
+    const gb = groupBodies.get(g);
+    gb.members.push(sh);
+    gb.m += sh.mass;
+    gb.x += sh.mid.x * sh.mass;
+    gb.y += sh.mid.y * sh.mass;
+    gb.z += sh.mid.z * sh.mass;
+  }
+  for (const gb of groupBodies.values()) {
+    gb.body = world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(gb.x / gb.m, gb.y / gb.m, gb.z / gb.m).setCanSleep(false),
+    );
+  }
+
+  const bodies = new Map(); // 骨ID → 剛体
+  const bones = [];
+  for (const sh of shapes) {
+    const { body } = groupBodies.get(groupOf.get(sh.bone.id));
+    const t = body.translation();
+    const localPos = { x: sh.mid.x - t.x, y: sh.mid.y - t.y, z: sh.mid.z - t.z };
+    const collider = world.createCollider(
+      RAPIER.ColliderDesc.capsule(sh.len / 2, sh.bone.width / 2)
+        .setTranslation(localPos.x, localPos.y, localPos.z)
+        .setRotation(sh.rot)
+        .setDensity(sh.bone.density * P.densityScale)
+        .setFriction(P.friction)
+        .setCollisionGroups(GROUP_CREATURE),
+      body,
+    );
+    bodies.set(sh.bone.id, body);
+    bones.push({
+      id: sh.bone.id, body, collider, length: sh.len, width: sh.bone.width,
+      isCore: sh.bone.id === creature.core, localPos, localRot: sh.rot,
+    });
+  }
+
+  const g = Math.abs(P.gravity);
+  const totalMass = shapes.reduce((sum, sh) => sum + sh.mass, 0);
+  const shapeOf = new Map(shapes.map((sh) => [sh.bone.id, sh]));
+  const joints = [];
+  for (const j of creature.joints) {
+    const bodyA = bodies.get(j.boneA);
+    const bodyB = bodies.get(j.boneB);
+    if (bodyA === bodyB) continue; // 同じ剛体にまとめた（固定の関節）
+    const anchor = toWorld(nodes.get(j.node));
+    const ta = bodyA.translation();
+    const tb = bodyB.translation();
+    const a1 = { x: anchor.x - ta.x, y: anchor.y - ta.y, z: anchor.z - ta.z };
+    const a2 = { x: anchor.x - tb.x, y: anchor.y - tb.y, z: anchor.z - tb.z };
+    const [ax, ay, az] = AXES[j.axis].vec;
+    const axis = { x: ax, y: ay, z: az };
+    const joint = world.createImpulseJoint(RAPIER.JointData.revolute(a1, a2, axis), bodyA, bodyB, true);
+    joint.setContactsEnabled(false);
+    // JointData.limits は効かないので、作ったあとに設定する
+    joint.setLimits(j.lower * DEG, j.upper * DEG);
+    let maxTorque = 0;
+    let stiffness = 0;
+    let damping = 0;
+    if (j.motor) {
+      // モーターの強さの自動調整：つながる骨の 質量×長さ に比例（骨単位で計算）
+      // 3D では細い脚で重い胴体を支えることが多いので、体全体の質量 ×（つながる骨の長さの平均）も足す
+      const sa = shapeOf.get(j.boneA);
+      const sb = shapeOf.get(j.boneB);
+      const local = (sa.mass * sa.len + sb.mass * sb.len) * P.densityScale;
+      const whole = totalMass * P.densityScale * ((sa.len + sb.len) / 2) * P.bodyWeightShare;
+      maxTorque = P.torqueFactor * g * (local + whole);
+      stiffness = maxTorque * P.motorStiffness;
+      damping = maxTorque * P.motorDamping;
+      joint.configureMotorModel(RAPIER.MotorModel.ForceBased);
+      joint.setMotorMaxForce(maxTorque);
+      joint.configureMotorPosition(0, stiffness, damping);
+    }
+    joints.push({
+      def: j, joint, bodyA, bodyB, axis, localAnchorA: a1, maxTorque, stiffness, damping,
+      mid: ((j.lower + j.upper) / 2) * DEG,
+      half: ((j.upper - j.lower) / 2) * DEG,
+    });
+  }
+
+  return {
+    world,
+    ground,
+    bodies,
+    bodyList: [...groupBodies.values()].map((gb) => gb.body),
+    bones,
+    core: bones.find((b) => b.isCore),
+    joints,
+    motors: joints.filter((x) => x.def.motor),
+  };
+}
+
+/** 骨のワールドでの位置と向き（描画用） */
+export function boneTransform(bone) {
+  const t = bone.body.translation();
+  const q = bone.body.rotation();
+  const pos = rotate(q, bone.localPos, t);
+  const l = bone.localRot;
+  const rot = {
+    w: q.w * l.w - q.x * l.x - q.y * l.y - q.z * l.z,
+    x: q.w * l.x + q.x * l.w + q.y * l.z - q.z * l.y,
+    y: q.w * l.y - q.x * l.z + q.y * l.w + q.z * l.x,
+    z: q.w * l.z + q.x * l.y - q.y * l.x + q.z * l.w,
+  };
+  return { pos, rot };
+}
+
+/** 関節の現在の角度（rad）。組み立て時が 0。B が A に対して軸まわりに回った量 */
+export function jointAngle(j) {
+  const qa = j.bodyA.rotation();
+  const qb = j.bodyB.rotation();
+  // q = conj(qa) * qb
+  const w = qa.w * qb.w + qa.x * qb.x + qa.y * qb.y + qa.z * qb.z;
+  const x = qa.w * qb.x - qa.x * qb.w - qa.y * qb.z + qa.z * qb.y;
+  const y = qa.w * qb.y + qa.x * qb.z - qa.y * qb.w - qa.z * qb.x;
+  const z = qa.w * qb.z - qa.x * qb.y + qa.y * qb.x - qa.z * qb.w;
+  const s = x * j.axis.x + y * j.axis.y + z * j.axis.z;
+  let ang = 2 * Math.atan2(s, w);
+  if (ang > Math.PI) ang -= 2 * Math.PI;
+  if (ang < -Math.PI) ang += 2 * Math.PI;
+  return ang;
+}
+
+/** 関節の位置（ワールド座標）：骨 A に固定された点 */
+export function jointWorldPosition(j) {
+  const t = j.bodyA.translation();
+  const q = j.bodyA.rotation();
+  return rotate(q, j.localAnchorA, t);
+}
+
+export function rotate(q, v, add = { x: 0, y: 0, z: 0 }) {
+  // v' = q v q*
+  const ix = q.w * v.x + q.y * v.z - q.z * v.y;
+  const iy = q.w * v.y + q.z * v.x - q.x * v.z;
+  const iz = q.w * v.z + q.x * v.y - q.y * v.x;
+  const iw = -q.x * v.x - q.y * v.y - q.z * v.z;
+  return {
+    x: ix * q.w + iw * -q.x + iy * -q.z - iz * -q.y + add.x,
+    y: iy * q.w + iw * -q.y + iz * -q.x - ix * -q.z + add.y,
+    z: iz * q.w + iw * -q.z + ix * -q.y - iy * -q.x + add.z,
+  };
+}
+
+/** 2D 版の Simulation と同じ形。initPhysics() を済ませてから使う */
+export class Simulation3D {
+  constructor(creature, genome, options = {}) {
+    this.options = { ...SIM_DEFAULTS, ...options };
+    this.creature = creature;
+    this.genome = genome;
+    this.built = buildWorld3d(creature);
+    this.totalSteps = Math.round(this.options.duration / P.dt);
+    if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
+      this.dispose();
+      throw new Error(`遺伝子の長さが合いません（${genome.length} ≠ モーター ${this.built.motors.length} × ${GENES_PER_JOINT}）`);
+    }
+    this.genes = this.built.motors.map((_, i) => genome.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
+    this.stepCount = 0;
+    this.startX = this.centerOfMass().x;
+    this.done = false;
+    this.coreTouched = false;
+    this.exploded = false;
+    this.distance = 0;
+    this.fitness = 0;
+  }
+
+  get time() {
+    return this.stepCount * P.dt;
+  }
+
+  centerOfMass() {
+    let m = 0;
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    for (const body of this.built.bodyList) {
+      const bm = body.mass();
+      const t = body.translation();
+      m += bm;
+      x += t.x * bm;
+      y += t.y * bm;
+      z += t.z * bm;
+    }
+    return { x: x / m, y: y / m, z: z / m };
+  }
+
+  step() {
+    if (this.done) return false;
+    const t = this.time;
+    const { motors, world } = this.built;
+    for (let i = 0; i < motors.length; i++) {
+      const m = motors[i];
+      const [A, T, phi] = this.genes[i];
+      const target = m.mid + A * m.half * Math.sin((2 * Math.PI * t) / T + phi);
+      m.joint.configureMotorPosition(target, m.stiffness, m.damping);
+    }
+    world.step();
+    this.stepCount++;
+
+    if (this.checkExplosion()) {
+      this.exploded = true;
+      this.finish();
+      return false;
+    }
+    this.distance = this.centerOfMass().x - this.startX;
+    if (this.coreTouchesGround()) {
+      this.coreTouched = true;
+      this.finish();
+      return false;
+    }
+    if (this.stepCount >= this.totalSteps) {
+      this.finish();
+      return false;
+    }
+    return true;
+  }
+
+  checkExplosion() {
+    for (const body of this.built.bodyList) {
+      const p = body.translation();
+      const v = body.linvel();
+      const w = body.angvel();
+      const vals = [p.x, p.y, p.z, v.x, v.y, v.z, w.x, w.y, w.z];
+      if (!vals.every(Number.isFinite)) return true;
+      if (Math.abs(p.x) > P.maxCoord || Math.abs(p.y) > P.maxCoord || Math.abs(p.z) > P.maxCoord) return true;
+      if (Math.hypot(v.x, v.y, v.z) > P.maxSpeed || Math.hypot(w.x, w.y, w.z) > P.maxSpeed * 4) return true;
+    }
+    return false;
+  }
+
+  coreTouchesGround() {
+    const { world, core, ground } = this.built;
+    let touched = false;
+    world.contactPair(core.collider, ground, (manifold) => {
+      for (let i = 0; i < manifold.numContacts(); i++) {
+        if (manifold.contactDist(i) < P.touchDistance) touched = true;
+      }
+    });
+    return touched;
+  }
+
+  finish() {
+    this.done = true;
+    if (this.exploded) {
+      this.fitness = 0;
+      return;
+    }
+    let d = this.distance;
+    if (this.coreTouched && d > 0) d *= this.options.corePenalty;
+    this.fitness = d;
+  }
+
+  run() {
+    while (this.step());
+    return this.result();
+  }
+
+  result() {
+    return {
+      fitness: this.fitness,
+      distance: this.distance,
+      steps: this.stepCount,
+      coreTouched: this.coreTouched,
+      exploded: this.exploded,
+    };
+  }
+
+  /** WebAssembly 側のメモリを解放する（使い終わったら必ず呼ぶ） */
+  dispose() {
+    if (this.built && this.built.world) {
+      this.built.world.free();
+      this.built.world = null;
+    }
+  }
+}
+
+/** 1 個体を評価する（初期化込み） */
+export async function evaluate3d(creature, genome, options) {
+  await initPhysics();
+  return evaluate3dSync(creature, genome, options);
+}
+
+/** initPhysics() 済みの前提で 1 個体を評価する */
+export function evaluate3dSync(creature, genome, options) {
+  const sim = new Simulation3D(creature, genome, options);
+  try {
+    return sim.run();
+  } finally {
+    sim.dispose();
+  }
+}
