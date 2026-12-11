@@ -271,6 +271,20 @@ export class CreatureView {
           const m = place(f, f.glass ? gMat : fMat);
           m.castShadow = !f.glass;
         }
+        // 旗（目標地点）
+        const flagMat = mk(COLORS3D.prop);
+        for (const mk2 of built.arena.markers || []) {
+          const pole = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.015, 0.015, 1.2, 8)), flagMat);
+          pole.position.set(mk2.x, 0.6, 0);
+          pole.castShadow = true;
+          const flag = new THREE.Mesh(geo(new THREE.BoxGeometry(0.35, 0.22, 0.01)), flagMat);
+          flag.position.set(mk2.x + 0.18, 1.08, 0);
+          this.group.add(pole, flag);
+          // 地面の線
+          const line = new THREE.Mesh(geo(new THREE.BoxGeometry(0.03, 0.004, 3)), flagMat);
+          line.position.set(mk2.x, 0.002, 0);
+          this.group.add(line);
+        }
       }
       const pMat = mk(ghost ? color : COLORS3D.prop, { transparent: ghost, opacity, depthWrite: !ghost });
       for (const p of built.props) {

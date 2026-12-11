@@ -27,6 +27,47 @@ export const OBJECTIVES = {
     short: '平均の高さ',
     help: '試行時間全体で平均した、開始時からの重心の高さ。途中で終わった残りの時間は 0 として数える。',
   },
+  backward: {
+    group: 'body',
+    label: '後ろ歩き',
+    short: '後退',
+    help: '試行終了時に、重心が後ろ（左）へ進んだ距離。',
+  },
+  spin: {
+    group: 'body',
+    label: '回転',
+    short: '回転',
+    unit: '回',
+    help: 'コアの向きが、その場で何回転したか（向きを変えた量の差し引き）。2D では宙返り、3D では水平方向の回転を数える。',
+  },
+  stop: {
+    group: 'body',
+    label: 'ゴール地点で止まる',
+    short: '得点',
+    unit: '点',
+    arena: true,
+    help: '前方の旗の位置（体長の 3 倍ほど先）に、最後の 1 秒間とどまる。旗との平均の距離が近いほど高得点（0〜10 点）。',
+  },
+  rightup: {
+    group: 'body',
+    label: '起き上がり',
+    short: '得点',
+    unit: '点',
+    arena: true,
+    help: '上下さかさまの姿勢から始める。最後の 1 秒間、コアが元の向き（起きた姿勢）にどれだけ近いか（0〜10 点）。この目標ではコアが地面に着いても終わらない。',
+  },
+  efficient: {
+    group: 'body',
+    label: '省エネ歩行',
+    short: '効率',
+    help: '前進距離 ÷（1 ＋ モーターが使ったエネルギー ÷ 体を自分の高さまで持ち上げるエネルギー）。少ない力で遠くへ進むほど高い。',
+  },
+  smooth: {
+    group: 'body',
+    label: '静かに歩く',
+    short: '得点',
+    help: '前進距離 − 重心が上下に動いた量の合計。跳ねずに滑らかに進むほど高い。',
+  },
   topple: {
     group: 'object',
     label: '箱落とし',
@@ -172,7 +213,8 @@ export function objectiveOf(options) {
 export class ScoreTracker {
   /**
    * arena: arenaFor() の結果（物を置く目標のみ）
-   * update() の env: { props: [{x,y,z}], reach: 体から props[0] までの最短距離 }
+   * update() の env: { props: [{x,y,z,tilt}], reach: 体から props[0] までの最短距離,
+   *   heading: コアの向き(rad), upright: コアの起き具合(-1〜1), work: モーターの仕事の累計(J), eref: 基準のエネルギー(J) }
    */
   constructor(objective, start, totalSteps, arena = null) {
     this.objective = OBJECTIVES[objective] ? objective : DEFAULT_OBJECTIVE;
@@ -186,6 +228,12 @@ export class ScoreTracker {
     this.goalDist0 = null;
     this.minGoalDist = Infinity;
     this.maxTilts = [];
+    this.turn = 0; // 向きの変化の合計（rad、符号つき）
+    this.heading = null;
+    this.vertical = 0; // 重心の上下の移動量の合計
+    this.tail = []; // 最後の 1 秒間の記録（止まる・起き上がり）
+    this.work = 0;
+    this.eref = 1;
     this.start = { x: start.x, y: start.y, z: start.z || 0 };
     this.totalSteps = totalSteps;
     this.steps = 0;
@@ -219,6 +267,23 @@ export class ScoreTracker {
         if (this.goalDist0 === null) this.goalDist0 = dist;
         this.minGoalDist = Math.min(this.minGoalDist, dist);
       }
+    }
+    if (env && Number.isFinite(env.heading)) {
+      if (this.heading !== null) this.turn += Math.atan2(Math.sin(env.heading - this.heading), Math.cos(env.heading - this.heading));
+      this.heading = env.heading;
+    }
+    if (env && Number.isFinite(env.work)) {
+      this.work = env.work;
+      this.eref = env.eref || 1;
+    }
+    this.vertical += Math.abs(com.y - this.last.y);
+    if (this.objective === 'stop' || this.objective === 'rightup') {
+      const tailSteps = Math.round(this.totalSteps / 10) || 1; // 10 秒の試行なら最後の 1 秒
+      const v = this.objective === 'stop'
+        ? Math.hypot(com.x - this.arena.target, (com.z || 0) - this.start.z)
+        : env && Number.isFinite(env.upright) ? env.upright : -1;
+      this.tailLast = v;
+      if (this.steps > this.totalSteps - tailSteps) this.tail.push(v);
     }
     this.last = { x: com.x, y: com.y, z: com.z || 0 };
     const rise = com.y - this.start.y;
@@ -258,6 +323,26 @@ export class ScoreTracker {
         if (!(this.goalDist0 > 0)) return 0;
         return 9.99 * Math.min(1, Math.max(0, 1 - this.minGoalDist / this.goalDist0));
       }
+      case 'backward':
+        return s.x - p.x;
+      case 'spin':
+        return Math.abs(this.turn) / (2 * Math.PI);
+      case 'stop': {
+        if (this.tailLast === undefined) return 0;
+        // 途中で終わったときは最後の位置で数える
+        const err = this.tail.length ? this.tail.reduce((a, b) => a + b, 0) / this.tail.length : this.tailLast;
+        const D = Math.max(1e-6, this.arena.target - s.x);
+        return 10 * Math.max(0, 1 - err / D);
+      }
+      case 'rightup': {
+        if (this.tailLast === undefined) return 0;
+        const up = this.tail.length ? this.tail.reduce((a, b) => a + b, 0) / this.tail.length : this.tailLast;
+        return 10 * Math.max(0, (1 + up) / 2);
+      }
+      case 'efficient':
+        return (p.x - s.x) / (1 + this.work / Math.max(1e-6, this.eref));
+      case 'smooth':
+        return p.x - s.x - this.vertical;
       case 'dominoes':
         return this.maxTilts.reduce((sum, t) => sum + Math.min(1, t / (Math.PI / 4)), 0);
       default:

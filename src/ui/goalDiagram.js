@@ -63,7 +63,14 @@ export function goalDiagram(objective) {
         : rect(p, C.prop));
     }
   }
-  parts.push(creature(base));
+  // 起き上がりはさかさまの姿
+  parts.push(objective === 'rightup'
+    ? `<g transform="translate(0 ${f(base + 0.7)}) scale(1 -1)">${creature(0)}</g>`
+    : creature(base));
+  for (const m of (arena && arena.markers) || []) {
+    parts.push(`<line x1="${f(m.x)}" y1="0" x2="${f(m.x)}" y2="1.3" stroke="${C.prop}" stroke-width="0.04"/>
+      <polygon points="${f(m.x)},1.3 ${f(m.x + 0.4)},1.15 ${f(m.x)},1.0" fill="${C.prop}"/>`);
+  }
   // 何を競うかの矢印
   const y = base + 1.1;
   switch (objective) {
@@ -71,6 +78,20 @@ export function goalDiagram(objective) {
     case 'jump': parts.push(arrow(0, base + 1, 0, base + 2.2)); break;
     case 'stand': parts.push(arrow(0.8, base + 0.2, 0.8, base + 1.6)); break;
     case 'topple': parts.push(arrow(arena.props[0].x, arena.props[0].y + 0.5, arena.props[0].x + 0.6, 0.25)); break;
+    case 'backward': parts.push(arrow(0.3, y, -0.95, y)); break;
+    case 'spin': {
+      const r = 0.45;
+      parts.push(`<path d="M ${f(r)} ${f(y)} A ${r} ${r * 0.4} 0 1 1 ${f(-r)} ${f(y)}" fill="none" stroke="${C.arrow}" stroke-width="0.05"/>`,
+        arrow(-r + 0.05, y + 0.12, -r, y));
+      break;
+    }
+    case 'stop': parts.push(arrow(0.8, y, arena.target - 0.1, y)); break;
+    case 'rightup': {
+      const r = 0.7;
+      parts.push(`<path d="M ${f(-r)} ${f(base + 0.3)} A ${r} ${r} 0 0 1 ${f(r)} ${f(base + 0.3)}" fill="none" stroke="${C.arrow}" stroke-width="0.05"/>`,
+        arrow(r - 0.05, base + 0.4, r, base + 0.3));
+      break;
+    }
     case 'kickup': {
       const b = arena.props[0];
       parts.push(arrow(b.x, b.y + b.r + 0.1, b.x + 0.2, b.y + 1.8));

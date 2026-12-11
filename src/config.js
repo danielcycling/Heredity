@@ -46,6 +46,7 @@ export const SIM_DEFAULTS = {
   corePenalty: 0.5, // コア接地時に得点に掛ける倍率
   objective: 'distance', // 進化の目標（src/objectives.js）
   strength: 1, // 筋力の倍率。モーターの最大トルクに掛ける
+  env: 'normal', // 環境（src/environments.js）
 };
 
 /** 筋力スライダーの範囲 */

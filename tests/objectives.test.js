@@ -321,3 +321,90 @@ test('荷物運び：荷物はコアの上に乗り、地面に落ちたら試�
   assert.ok(s4.dropped, '3D: 落とした');
   s4.dispose();
 });
+
+test('後ろ歩き・回転・静かに歩く・省エネ歩行の得点', () => {
+  const t = new ScoreTracker('backward', { x: 0, y: 1 }, 10);
+  t.update({ x: -2, y: 1 });
+  assert.equal(t.score, 2);
+  // 回転：向きの変化を差し引きで数える（-π〜π をまたいでも続けて数える）
+  const sp = new ScoreTracker('spin', { x: 0, y: 1 }, 100);
+  for (let i = 0; i <= 40; i++) sp.update({ x: 0, y: 1 }, { heading: Math.atan2(Math.sin(i * 0.2), Math.cos(i * 0.2)) });
+  assert.ok(Math.abs(sp.score - (40 * 0.2) / (2 * Math.PI)) < 1e-9);
+  const sm = new ScoreTracker('smooth', { x: 0, y: 1 }, 10);
+  sm.update({ x: 1, y: 1.2 });
+  sm.update({ x: 2, y: 1 });
+  assert.ok(Math.abs(sm.score - (2 - 0.4)) < 1e-9);
+  const ef = new ScoreTracker('efficient', { x: 0, y: 1 }, 10);
+  ef.update({ x: 3, y: 1 }, { work: 20, eref: 10 });
+  assert.ok(Math.abs(ef.score - 1) < 1e-9);
+});
+
+test('止まる：最後の 1 秒の平均の位置が旗に近いほど高得点', () => {
+  const arena = arenaFor('stop', SIZE);
+  const run = (xs) => {
+    const t = new ScoreTracker('stop', { x: 0, y: 1 }, xs.length, arena);
+    xs.forEach((x) => t.update({ x, y: 1 }));
+    return t.score;
+  };
+  const T = arena.target;
+  assert.ok(Math.abs(run(Array(20).fill(T)) - 10) < 1e-9);
+  assert.ok(run(Array(20).fill(T / 2)) < 6);
+  // 最後に旗を通り過ぎて走り抜けると下がる
+  assert.ok(run([...Array(18).fill(T), T * 1.5, T * 2]) < run(Array(20).fill(T)));
+});
+
+test('起き上がり：さかさまに置かれ、コアが地面に着いても終わらない（2D・3D）', () => {
+  const q = SAMPLES[0];
+  const s = new Simulation(q, still2(q), { objective: 'rightup', duration: 1 });
+  const e = s.env();
+  assert.ok(e.upright < -0.99, `upright=${e.upright}`);
+  const r = s.run();
+  assert.equal(r.steps, 60);
+  assert.ok(r.score < 1, `score=${r.score}`);
+
+  const q3 = SAMPLES3D[0];
+  const s3 = new Simulation3D(q3, still3(q3), { objective: 'rightup', duration: 1 });
+  assert.ok(s3.env().upright < -0.99);
+  // 脚が上を向いている（コアより上に節点がある）
+  const coreY = s3.built.core.body.translation().y;
+  assert.ok(s3.built.bones.some((b) => !b.isCore && b.body.translation().y > coreY));
+  const r3 = s3.run();
+  assert.equal(r3.steps, 60);
+  s3.dispose();
+});
+
+test('環境：低重力・水中・風（2D・3D）', () => {
+  const q = SAMPLES[0];
+  const lg = new Simulation(q, still2(q), { env: 'lowgrav' });
+  assert.ok(Math.abs(lg.built.world.getGravity().y - -3) < 1e-9);
+  // 風：じっとしていても流される。向かい風なら後ろ、追い風なら前
+  const head = evaluate(q, still2(q), { env: 'headwind', duration: 3 });
+  const tail = evaluate(q, still2(q), { env: 'tailwind', duration: 3 });
+  assert.ok(head.distance < -0.05 && tail.distance > 0.05, `${head.distance} ${tail.distance}`);
+
+  const q3 = SAMPLES3D[0];
+  const w = new Simulation3D(q3, still3(q3), { env: 'water' });
+  assert.ok(Math.abs(w.built.world.gravity.y - -3) < 1e-9);
+  w.dispose();
+  // 3D の四つ足は摩擦で踏みとどまるので、転がるボールで確かめる
+  const h3 = evaluate3dSync(q3, still3(q3), { objective: 'soccer', env: 'headwind', duration: 3 });
+  assert.ok(h3.score < -0.5, `${h3.score}`);
+});
+
+test('省エネ歩行：モーターの仕事を数える（2D・3D）', () => {
+  const q = SAMPLES[0];
+  const g = randomGenome(motorJoints(q).length, new Rng(4));
+  const s = new Simulation(q, g, { objective: 'efficient', duration: 2 });
+  s.run();
+  assert.ok(s.work > 0 && s.eref > 0);
+  const q3 = SAMPLES3D[0];
+  const g3 = randomGenome(motorJoints3d(q3).length, new Rng(4));
+  const s3 = new Simulation3D(q3, g3, { objective: 'efficient', duration: 2 });
+  s3.run();
+  assert.ok(s3.work > 0 && s3.eref > 0);
+  s3.dispose();
+  // 動かない遺伝子なら、ほとんど仕事をしない
+  const idle = new Simulation(q, still2(q), { objective: 'efficient', duration: 2 });
+  idle.run();
+  assert.ok(idle.work < s.work * 0.2, `${idle.work} vs ${s.work}`);
+});

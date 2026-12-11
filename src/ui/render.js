@@ -168,6 +168,24 @@ export function drawArena(ctx, view, built, opts = {}) {
     };
     for (const t of built.arena.terrain) rect(t, COLORS.ground, COLORS.groundLine);
     for (const f of built.fixtures) rect(f, COLORS.fixture);
+    // 旗（目標地点）
+    for (const m of built.arena.markers || []) {
+      const x = view.sx(m.x);
+      const y0 = view.sy(0);
+      const y1 = view.sy(0) - 70 * dpr;
+      ctx.strokeStyle = COLORS.prop;
+      ctx.lineWidth = 2 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(x, y0);
+      ctx.lineTo(x, y1);
+      ctx.stroke();
+      ctx.fillStyle = COLORS.prop;
+      ctx.beginPath();
+      ctx.moveTo(x, y1);
+      ctx.lineTo(x + 22 * dpr, y1 + 8 * dpr);
+      ctx.lineTo(x, y1 + 16 * dpr);
+      ctx.fill();
+    }
   }
   ctx.globalAlpha = opts.alpha ?? 1;
   for (const p of built.props) {

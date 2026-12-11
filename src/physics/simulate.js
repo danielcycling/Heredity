@@ -23,7 +23,7 @@ export class Simulation {
     this.options = { ...SIM_DEFAULTS, ...options };
     this.creature = creature;
     this.genome = genome;
-    this.built = buildWorld(creature, this.options.strength, this.options.objective);
+    this.built = buildWorld(creature, this.options.strength, this.options.objective, this.options.env);
     this.totalSteps = Math.round(this.options.duration / PHYSICS.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
       throw new Error(
@@ -34,7 +34,11 @@ export class Simulation {
       genome.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT),
     );
     this.stepCount = 0;
+    this.coreAngle0 = this.built.core.getAngle();
+    this.work = 0; // モーターの仕事の累計（省エネ歩行で使う）
+    this.trackWork = this.options.objective === 'efficient';
     const start = this.centerOfMass();
+    this.eref = this.built.bones.reduce((m, b) => m + b.body.getMass(), 0) * Math.abs(PHYSICS.gravity) * Math.max(0.1, start.y);
     this.startX = start.x;
     this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps, this.built.arena);
     this.done = false;
@@ -83,8 +87,16 @@ export class Simulation {
       else if (speed < -PHYSICS.maxMotorSpeed) speed = -PHYSICS.maxMotorSpeed;
       m.joint.setMotorSpeed(speed);
     }
+    this.applyMedium();
     world.step(PHYSICS.dt, PHYSICS.velocityIterations, PHYSICS.positionIterations);
     this.stepCount++;
+    if (this.trackWork) {
+      for (const m of motors) {
+        const j = m.joint;
+        const w = j.getBodyB().getAngularVelocity() - j.getBodyA().getAngularVelocity();
+        this.work += Math.abs(j.getMotorTorque(1 / PHYSICS.dt) * w) * PHYSICS.dt;
+      }
+    }
 
     if (this.checkExplosion()) {
       this.exploded = true;
@@ -107,7 +119,7 @@ export class Simulation {
       this.finish();
       return false;
     }
-    if (this.coreTouchesGround()) {
+    if (!(this.built.arena && this.built.arena.allowCoreTouch) && this.coreTouchesGround()) {
       this.coreTouched = true;
       this.finish();
       return false;
@@ -119,10 +131,26 @@ export class Simulation {
     return true;
   }
 
-  /** 置いた物の位置と、体から 1 つ目の物までの最短距離（物がなければ null） */
+  /** 環境の流れ（水・風）：体と物を流れの速さへ引きずる */
+  applyMedium() {
+    const { drag, flow } = this.built.env;
+    if (!drag) return;
+    const k = drag * PHYSICS.dt;
+    const push = (body) => {
+      const v = body.getLinearVelocity();
+      const m = body.getMass();
+      body.applyLinearImpulse({ x: m * k * (flow - v.x), y: m * k * -v.y }, body.getWorldCenter(), true);
+    };
+    for (const { body } of this.built.bones) push(body);
+    for (const { body } of this.built.props) push(body);
+  }
+
+  /** 得点の計算に使う情報：コアの向き、置いた物の位置、体から 1 つ目の物までの最短距離など */
   env() {
-    const { props, bones } = this.built;
-    if (!props.length) return null;
+    const { props, bones, core } = this.built;
+    const a = core.getAngle();
+    const base = { heading: a, upright: -Math.cos(a - this.coreAngle0), work: this.work, eref: this.eref };
+    if (!props.length) return base;
     const pos = props.map((p) => {
       const c = p.body.getPosition();
       // 傾き：0〜π。角度を -π〜π に直して絶対値
@@ -138,7 +166,7 @@ export class Simulation {
       const hy = (Math.sin(a) * b.length) / 2;
       reach = Math.min(reach, segmentDistance(t, c.x - hx, c.y - hy, c.x + hx, c.y + hy, 0, 0));
     }
-    return { props: pos, reach };
+    return { ...base, props: pos, reach };
   }
 
   checkExplosion() {

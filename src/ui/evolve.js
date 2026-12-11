@@ -3,6 +3,7 @@
 import { GA_DEFAULTS, SIM_DEFAULTS, STRENGTH_RANGE, defaultWorkerCount } from '../config.js';
 import { OBJECTIVES, GROUPS, objectiveOf, objectivesFor, unitOf } from '../objectives.js';
 import { goalDiagram } from './goalDiagram.js';
+import { ENVIRONMENTS, ENV_KEYS, envOf } from '../environments.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
 import { FitnessChart } from './chart.js';
 
@@ -37,6 +38,7 @@ export class EvolveScreen {
       duration: SIM_DEFAULTS.duration,
       objective: SIM_DEFAULTS.objective,
       strength: SIM_DEFAULTS.strength,
+      env: SIM_DEFAULTS.env,
       workers: defaultWorkerCount(),
     };
     // 保存されていた進化があれば、その目標と筋力を初期値にする
@@ -44,6 +46,7 @@ export class EvolveScreen {
     if (saved && saved.simOptions) {
       this.settings.objective = objectiveOf(saved.simOptions);
       if (Number.isFinite(saved.simOptions.strength)) this.settings.strength = saved.simOptions.strength;
+      this.settings.env = envOf(saved.simOptions).key;
     }
 
     this.$ = (sel) => root.querySelector(sel);
@@ -92,19 +95,27 @@ export class EvolveScreen {
       <p class="muted hint" id="goal-help"></p>
       <label>筋力<input type="range" id="goal-strength" min="${r.min}" max="${r.max}" step="${r.step}"><span class="range-val" id="goal-strength-val"></span></label>
       <p class="muted hint">モーターの最大トルクの倍率。弱いと地をはうように、強いと跳ねるように進化しやすくなります。</p>
-      <p class="message warn" id="goal-stale" hidden>今の進化とは設定が違います。「リセット」すると新しい設定で始まります。</p>`;
+      <label>環境<select id="goal-env">${ENV_KEYS.map((k) => `<option value="${k}">${ENVIRONMENTS[k].label}</option>`).join('')}</select></label>
+      <p class="muted hint" id="goal-env-help"></p>
+      <p class="message warn" id="goal-stale" hidden>今の進化とは目標・筋力・環境の設定が違います。「リセット」すると新しい設定で始まります。</p>`;
     const sel = this.$('#goal-objective');
     const rng = this.$('#goal-strength');
+    const envSel = this.$('#goal-env');
+    envSel.value = this.settings.env;
     sel.value = this.settings.objective;
     rng.value = this.settings.strength;
     const update = () => {
       this.$('#goal-help').textContent = OBJECTIVES[this.settings.objective].help;
       this.$('#goal-diagram').innerHTML = goalDiagram(this.settings.objective);
+      const eh = ENVIRONMENTS[this.settings.env].help;
+      this.$('#goal-env-help').textContent = eh;
+      this.$('#goal-env-help').hidden = !eh;
       this.$('#goal-strength-val').textContent = `×${this.settings.strength.toFixed(2)}`;
       this.refresh();
     };
     sel.onchange = () => { this.settings.objective = sel.value; update(); };
     rng.oninput = () => { this.settings.strength = Number(rng.value); update(); };
+    envSel.onchange = () => { this.settings.env = envSel.value; update(); };
     update();
   }
 
@@ -113,7 +124,9 @@ export class EvolveScreen {
     const run = this.app.getRun();
     if (!run || run.ga.generation === 0) return false;
     const o = { ...SIM_DEFAULTS, ...run.simOptions };
-    return objectiveOf(o) !== this.settings.objective || Math.abs(o.strength - this.settings.strength) > 1e-9;
+    return objectiveOf(o) !== this.settings.objective
+      || Math.abs(o.strength - this.settings.strength) > 1e-9
+      || envOf(o).key !== this.settings.env;
   }
 
   onShow() {
@@ -156,6 +169,7 @@ export class EvolveScreen {
       duration: this.settings.duration,
       objective: this.settings.objective,
       strength: this.settings.strength,
+      env: this.settings.env,
     };
     const run = { creature, simOptions, ga };
     this.app.setRun(run);
@@ -228,7 +242,7 @@ export class EvolveScreen {
     set('#stat-speed', this.running && this.lastGenMs ? `${(this.lastGenMs / 1000).toFixed(2)} 秒/世代` : '');
     const so = run ? { ...SIM_DEFAULTS, ...run.simOptions } : null;
     set('#evo-creature', run
-      ? `対象：${run.creature.name}（目標 ${OBJECTIVES[objectiveOf(so)].label}・筋力 ×${so.strength.toFixed(2)}・モーター ${run.ga.motorCount}・個体数 ${run.ga.params.populationSize}）`
+      ? `対象：${run.creature.name}（目標 ${OBJECTIVES[objectiveOf(so)].label}・筋力 ×${so.strength.toFixed(2)}${envOf(so).key !== 'normal' ? `・${ENVIRONMENTS[envOf(so).key].label}` : ''}・モーター ${run.ga.motorCount}・個体数 ${run.ga.params.populationSize}）`
       : `対象：${this.app.getCreature().name}`);
     const stale = this.$('#goal-stale');
     if (stale) stale.hidden = !this.goalChanged();

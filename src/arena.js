@@ -12,6 +12,8 @@
 //   boxFallY: 箱落としで、箱の中心がこれより下がったら落ちた
 //   dropOnGround: props[0] が地面に触れたら試行終了（荷物運びで荷物を落とした）
 //   props の massRatio: 指定があれば、重さを「生き物の体重 × massRatio」にする（density より優先）
+//   target  : 「止まる」の目標地点の x。markers は描画用の旗 [{ x }]
+//   flip    : 上下さかさまにして置く（起き上がり）。allowCoreTouch: コアが地面に着いても終わらない
 //   goal    : シュートのゴールの範囲 { x0, x1, y1, d }（x0〜x1、高さ y1 未満、|z| < d/2）
 
 import { Rng } from './rng.js';
@@ -208,6 +210,14 @@ export function arenaFor(objective, size, dim = '2d') {
       terrain.push({ x: x0 + tread * i + w / 2, y: top / 2, w, h: top, d: DEPTH });
     }
     return { terrain, fixtures: [], props: [] };
+  }
+  if (objective === 'stop') {
+    // 体長の 3 倍ほど先の旗（重心は x=0 あたりから始まる）
+    const target = Math.max(1.5, 3 * L);
+    return { ...empty(), target, markers: [{ x: target }] };
+  }
+  if (objective === 'rightup') {
+    return { ...empty(), flip: true, allowCoreTouch: true };
   }
   if (objective === 'kickup') {
     // 前方の地面に軽いボール。どれだけ高く上げられるか

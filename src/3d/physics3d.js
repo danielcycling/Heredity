@@ -10,6 +10,7 @@ import { GENES_PER_JOINT, SIM_DEFAULTS } from '../config.js';
 import { nodeMap, boneLength3d } from './creature3d.js';
 import { ScoreTracker } from '../objectives.js';
 import { arenaFor, measure, segmentDistance, coreInfo } from '../arena.js';
+import { envOf } from '../environments.js';
 
 export { RAPIER };
 
@@ -87,8 +88,11 @@ export function rigidGroups(creature) {
  * strength: 筋力の倍率（最大トルクに掛ける）
  * objective: 進化の目標。物や地形を置く目標なら一緒に組み立てる
  */
-export function buildWorld3d(creature, strength = 1, objective = null) {
-  const world = new RAPIER.World({ x: 0, y: P.gravity, z: 0 });
+export function buildWorld3d(creature, strength = 1, objective = null, envKey = null) {
+  const env = envOf({ env: envKey });
+  const world = new RAPIER.World({ x: 0, y: P.gravity * env.gravity, z: 0 });
+  // 起き上がり：上下さかさま（前後の軸まわりに 180° 回した姿）で置く
+  if (objective === 'rightup') creature = { ...creature, nodes: creature.nodes.map((n) => ({ ...n, y: -n.y, z: -n.z })) };
   world.timestep = P.dt;
   world.numSolverIterations = P.solverIterations;
   world.numInternalPgsIterations = P.internalPgsIterations;
@@ -135,7 +139,8 @@ export function buildWorld3d(creature, strength = 1, objective = null) {
   }
   for (const gb of groupBodies.values()) {
     gb.body = world.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic().setTranslation(gb.x / gb.m, gb.y / gb.m, gb.z / gb.m).setCanSleep(false),
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(gb.x / gb.m, gb.y / gb.m, gb.z / gb.m).setCanSleep(false)
+        .setAngularDamping(env.angularDrag),
     );
   }
 
@@ -229,7 +234,7 @@ export function buildWorld3d(creature, strength = 1, objective = null) {
       const vol = pr.kind === 'ball' ? (4 / 3) * Math.PI * pr.r ** 3 : pr.w * pr.h * pr.d;
       const density = pr.massRatio ? (creatureMass * pr.massRatio) / vol : pr.density * P.densityScale;
       const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pr.x, pr.y, pr.z || 0).setCanSleep(false)
-          .setLinearDamping(pr.damping || 0).setAngularDamping(pr.damping || 0),
+          .setLinearDamping(pr.damping || 0).setAngularDamping((pr.damping || 0) + env.angularDrag),
       );
       const desc = pr.kind === 'ball'
         ? RAPIER.ColliderDesc.ball(pr.r)
@@ -245,6 +250,7 @@ export function buildWorld3d(creature, strength = 1, objective = null) {
   return {
     world,
     ground,
+    env,
     groundColliders,
     arena,
     fixtures,
@@ -315,7 +321,7 @@ export class Simulation3D {
     this.options = { ...SIM_DEFAULTS, ...options };
     this.creature = creature;
     this.genome = genome;
-    this.built = buildWorld3d(creature, this.options.strength, this.options.objective);
+    this.built = buildWorld3d(creature, this.options.strength, this.options.objective, this.options.env);
     this.totalSteps = Math.round(this.options.duration / P.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
       this.dispose();
@@ -323,8 +329,13 @@ export class Simulation3D {
     }
     this.genes = this.built.motors.map((_, i) => genome.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
     this.stepCount = 0;
+    this.work = 0; // モーターの仕事の累計（省エネ歩行で使う）
+    this.trackWork = this.options.objective === 'efficient';
+    this.targets = new Array(this.built.motors.length).fill(0);
     const start = this.centerOfMass();
     this.startX = start.x;
+    const mass = this.built.bodyList.reduce((m, b) => m + b.mass(), 0);
+    this.eref = mass * Math.abs(P.gravity) * Math.max(0.1, start.y - ((this.built.arena && this.built.arena.base) || 0));
     this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps, this.built.arena);
     this.done = false;
     this.coreTouched = false;
@@ -369,9 +380,12 @@ export class Simulation3D {
       const [A, T, phi] = this.genes[i];
       const target = m.mid + A * m.half * Math.sin((2 * Math.PI * t) / T + phi);
       m.joint.configureMotorPosition(target, m.stiffness, m.damping);
+      this.targets[i] = target;
     }
+    this.applyMedium();
     world.step();
     this.stepCount++;
+    if (this.trackWork) this.addMotorWork();
 
     if (this.checkExplosion()) {
       this.exploded = true;
@@ -394,7 +408,7 @@ export class Simulation3D {
       this.finish();
       return false;
     }
-    if (this.coreTouchesGround()) {
+    if (!(this.built.arena && this.built.arena.allowCoreTouch) && this.coreTouchesGround()) {
       this.coreTouched = true;
       this.finish();
       return false;
@@ -407,9 +421,47 @@ export class Simulation3D {
   }
 
   /** 置いた物の位置と、体から 1 つ目の物までの最短距離（物がなければ null） */
+  /** モーターの仕事 |τω|dt を足す。τ は Rapier の位置モーターと同じ式（ばね＋減衰、上限つき）で見積もる */
+  addMotorWork() {
+    this.built.motors.forEach((m, i) => {
+      const qa = m.bodyA.rotation();
+      const axis = rotate(qa, m.axis);
+      const wa = m.bodyA.angvel();
+      const wb = m.bodyB.angvel();
+      const w = (wb.x - wa.x) * axis.x + (wb.y - wa.y) * axis.y + (wb.z - wa.z) * axis.z;
+      let tau = m.stiffness * (this.targets[i] - jointAngle(m)) - m.damping * w;
+      tau = Math.max(-m.maxTorque, Math.min(m.maxTorque, tau));
+      this.work += Math.abs(tau * w) * P.dt;
+    });
+  }
+
+  /** 環境の流れ（水・風）：体と物を流れの速さへ引きずる */
+  applyMedium() {
+    const { drag, flow } = this.built.env;
+    if (!drag) return;
+    const k = drag * P.dt;
+    const push = (body) => {
+      const v = body.linvel();
+      const m = body.mass();
+      body.applyImpulse({ x: m * k * (flow - v.x), y: m * k * -v.y, z: m * k * -v.z }, true);
+    };
+    for (const body of this.built.bodyList) push(body);
+    for (const { body } of this.built.props) push(body);
+  }
+
+  /** 得点の計算に使う情報：コアの向き、置いた物の位置、体から 1 つ目の物までの最短距離など */
   env() {
-    const { props, bones } = this.built;
-    if (!props.length) return null;
+    const { props, bones, core } = this.built;
+    const q = core.body.rotation();
+    const fwd = rotate(q, { x: 1, y: 0, z: 0 });
+    const base = {
+      heading: Math.atan2(-fwd.z, fwd.x),
+      // 起き上がり用：さかさまに置いたときの下向き(-y)が、今どれだけ上を向いたか
+      upright: 2 * (q.x * q.x + q.z * q.z) - 1,
+      work: this.work,
+      eref: this.eref,
+    };
+    if (!props.length) return base;
     const pos = props.map((p) => {
       const c = p.body.translation();
       const q = p.body.rotation();
@@ -424,7 +476,7 @@ export class Simulation3D {
       const h = rotate(rot, { x: 0, y: b.length / 2, z: 0 }, { x: 0, y: 0, z: 0 });
       reach = Math.min(reach, segmentDistance(t, c.x - h.x, c.y - h.y, c.x + h.x, c.y + h.y, c.z - h.z, c.z + h.z));
     }
-    return { props: pos, reach };
+    return { ...base, props: pos, reach };
   }
 
   checkExplosion() {

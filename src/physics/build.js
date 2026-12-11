@@ -2,6 +2,7 @@
 
 import { World, Vec2, Box, Circle, Edge, RevoluteJoint } from '../../vendor/planck.mjs';
 import { arenaFor, measure, coreInfo } from '../arena.js';
+import { envOf } from '../environments.js';
 import { SCALE, PHYSICS } from '../config.js';
 import { nodeMap, boneMap, boneLength } from '../model/creature.js';
 
@@ -21,8 +22,11 @@ const CREATURE_GROUP = -1; // 負のグループ同士は衝突しない（自�
  * strength: 筋力の倍率（最大トルクに掛ける）
  * objective: 進化の目標。物や地形を置く目標なら一緒に組み立てる
  */
-export function buildWorld(creature, strength = 1, objective = null) {
-  const world = new World({ gravity: Vec2(0, PHYSICS.gravity) });
+export function buildWorld(creature, strength = 1, objective = null, envKey = null) {
+  const env = envOf({ env: envKey });
+  const world = new World({ gravity: Vec2(0, PHYSICS.gravity * env.gravity) });
+  // 起き上がり：上下さかさま（180° 回した姿）で置く
+  if (objective === 'rightup') creature = { ...creature, nodes: creature.nodes.map((n) => ({ ...n, x: -n.x, y: -n.y })) };
 
   const ground = world.createBody({ type: 'static' });
   ground.createFixture({
@@ -51,6 +55,7 @@ export function buildWorld(creature, strength = 1, objective = null) {
       type: 'dynamic',
       position: Vec2((p1.x + p2.x) / 2, (p1.y + p2.y) / 2),
       angle,
+      angularDamping: env.angularDrag,
     });
     const halfW = (b.width * SCALE) / 2;
     body.createFixture({
@@ -119,7 +124,7 @@ export function buildWorld(creature, strength = 1, objective = null) {
         type: 'dynamic',
         position: Vec2(pr.x, pr.y),
         linearDamping: pr.damping || 0,
-        angularDamping: pr.damping || 0,
+        angularDamping: (pr.damping || 0) + env.angularDrag,
       });
       const shape = pr.kind === 'ball' ? new Circle(pr.r) : new Box(pr.w / 2, pr.h / 2);
       body.createFixture({ shape, density, friction: PHYSICS.friction });
@@ -130,6 +135,7 @@ export function buildWorld(creature, strength = 1, objective = null) {
   return {
     world,
     ground,
+    env,
     arena,
     fixtures,
     props,
