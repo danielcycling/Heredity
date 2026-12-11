@@ -3,6 +3,7 @@
 import { PHYSICS, SIM_DEFAULTS, GENES_PER_JOINT } from '../config.js';
 import { buildWorld } from './build.js';
 import { ScoreTracker } from '../objectives.js';
+import { segmentDistance } from '../arena.js';
 
 /**
  * 遺伝子から各モーターの目標角度を計算する。
@@ -22,7 +23,7 @@ export class Simulation {
     this.options = { ...SIM_DEFAULTS, ...options };
     this.creature = creature;
     this.genome = genome;
-    this.built = buildWorld(creature, this.options.strength);
+    this.built = buildWorld(creature, this.options.strength, this.options.objective);
     this.totalSteps = Math.round(this.options.duration / PHYSICS.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
       throw new Error(
@@ -35,7 +36,7 @@ export class Simulation {
     this.stepCount = 0;
     const start = this.centerOfMass();
     this.startX = start.x;
-    this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps);
+    this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps, this.built.arena);
     this.done = false;
     this.coreTouched = false;
     this.exploded = false;
@@ -90,7 +91,7 @@ export class Simulation {
     }
     const com = this.centerOfMass();
     this.distance = com.x - this.startX;
-    this.tracker.update(com);
+    this.tracker.update(com, this.env());
     if (this.coreTouchesGround()) {
       this.coreTouched = true;
       this.finish();
@@ -101,6 +102,26 @@ export class Simulation {
       return false;
     }
     return true;
+  }
+
+  /** 置いた物の位置と、体から 1 つ目の物までの最短距離（物がなければ null） */
+  env() {
+    const { props, bones } = this.built;
+    if (!props.length) return null;
+    const pos = props.map((p) => {
+      const c = p.body.getPosition();
+      return { x: c.x, y: c.y };
+    });
+    const t = pos[0];
+    let reach = Infinity;
+    for (const b of bones) {
+      const c = b.body.getPosition();
+      const a = b.body.getAngle();
+      const hx = (Math.cos(a) * b.length) / 2;
+      const hy = (Math.sin(a) * b.length) / 2;
+      reach = Math.min(reach, segmentDistance(t, c.x - hx, c.y - hy, c.x + hx, c.y + hy, 0, 0));
+    }
+    return { props: pos, reach };
   }
 
   checkExplosion() {

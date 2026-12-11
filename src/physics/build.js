@@ -1,6 +1,7 @@
 // 体の JSON → Planck.js のワールドを組み立てる。
 
-import { World, Vec2, Box, Edge, RevoluteJoint } from '../../vendor/planck.mjs';
+import { World, Vec2, Box, Circle, Edge, RevoluteJoint } from '../../vendor/planck.mjs';
+import { arenaFor, measure } from '../arena.js';
 import { SCALE, PHYSICS } from '../config.js';
 import { nodeMap, boneMap, boneLength } from '../model/creature.js';
 
@@ -12,11 +13,15 @@ const CREATURE_GROUP = -1; // 負のグループ同士は衝突しない（自�
  *   world, ground, bodies: Map<string, Body>, core: Body,
  *   joints: Array<{ def, joint, mid, half }>,   // creature.joints と同じ順
  *   motors: Array<{ def, joint, mid, half }>,    // モーター付きのみ（遺伝子の順）
- *   bones: Array<{ id, body, length, width, isCore }>
+ *   bones: Array<{ id, body, length, width, isCore }>,
+ *   arena, fixtures: [{x,y,w,h}], props: [{ kind, body, w, h, r }]   // 目標が物を置くときだけ
  * }}
  */
-/** strength: 筋力の倍率（最大トルクに掛ける） */
-export function buildWorld(creature, strength = 1) {
+/**
+ * strength: 筋力の倍率（最大トルクに掛ける）
+ * objective: 進化の目標。物や地形を置く目標なら一緒に組み立てる
+ */
+export function buildWorld(creature, strength = 1, objective = null) {
   const world = new World({ gravity: Vec2(0, PHYSICS.gravity) });
 
   const ground = world.createBody({ type: 'static' });
@@ -88,9 +93,38 @@ export function buildWorld(creature, strength = 1) {
     });
   }
 
+  const arena = arenaFor(objective, measure(creature.nodes.map((n) => toWorld(n))));
+  const fixtures = [];
+  const props = [];
+  if (arena) {
+    // 地形は地面と同じ剛体に付ける（コアが触れたら接地）
+    for (const t of arena.terrain) {
+      ground.createFixture({ shape: new Box(t.w / 2, t.h / 2, Vec2(t.x, t.y), 0), friction: PHYSICS.groundFriction });
+    }
+    for (const f of arena.fixtures) {
+      const body = world.createBody({ type: 'static', position: Vec2(f.x, f.y) });
+      body.createFixture({ shape: new Box(f.w / 2, f.h / 2), friction: PHYSICS.friction });
+      fixtures.push({ ...f });
+    }
+    for (const pr of arena.props) {
+      const body = world.createBody({
+        type: 'dynamic',
+        position: Vec2(pr.x, pr.y),
+        linearDamping: pr.damping || 0,
+        angularDamping: pr.damping || 0,
+      });
+      const shape = pr.kind === 'ball' ? new Circle(pr.r) : new Box(pr.w / 2, pr.h / 2);
+      body.createFixture({ shape, density: pr.density, friction: PHYSICS.friction });
+      props.push({ ...pr, body });
+    }
+  }
+
   return {
     world,
     ground,
+    arena,
+    fixtures,
+    props,
     bodies,
     bones,
     core: bodies.get(creature.core),

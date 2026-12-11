@@ -9,6 +9,7 @@ import { PHYSICS3D as P, AXES } from './config3d.js';
 import { GENES_PER_JOINT, SIM_DEFAULTS } from '../config.js';
 import { nodeMap, boneLength3d } from './creature3d.js';
 import { ScoreTracker } from '../objectives.js';
+import { arenaFor, measure, segmentDistance } from '../arena.js';
 
 export { RAPIER };
 
@@ -82,8 +83,11 @@ export function rigidGroups(creature) {
   return out;
 }
 
-/** strength: 筋力の倍率（最大トルクに掛ける） */
-export function buildWorld3d(creature, strength = 1) {
+/**
+ * strength: 筋力の倍率（最大トルクに掛ける）
+ * objective: 進化の目標。物や地形を置く目標なら一緒に組み立てる
+ */
+export function buildWorld3d(creature, strength = 1, objective = null) {
   const world = new RAPIER.World({ x: 0, y: P.gravity, z: 0 });
   world.timestep = P.dt;
   world.numSolverIterations = P.solverIterations;
@@ -194,9 +198,46 @@ export function buildWorld3d(creature, strength = 1) {
     });
   }
 
+  // 目標に応じた地形と物。どれも地面と同じ衝突グループ（生き物ともぶつかる）
+  const arena = arenaFor(objective, measure(creature.nodes.map((n) => toWorld(n))));
+  const groundColliders = [ground];
+  const fixtures = [];
+  const props = [];
+  if (arena) {
+    const fixed = (o, friction) => {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(o.x, o.y, 0));
+      return world.createCollider(
+        RAPIER.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2).setFriction(friction).setCollisionGroups(GROUP_GROUND),
+        body,
+      );
+    };
+    for (const t of arena.terrain) groundColliders.push(fixed(t, P.groundFriction));
+    for (const f of arena.fixtures) {
+      fixed(f, P.friction);
+      fixtures.push({ ...f });
+    }
+    for (const pr of arena.props) {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(pr.x, pr.y, 0).setCanSleep(false)
+          .setLinearDamping(pr.damping || 0).setAngularDamping(pr.damping || 0),
+      );
+      const desc = pr.kind === 'ball'
+        ? RAPIER.ColliderDesc.ball(pr.r)
+        : RAPIER.ColliderDesc.cuboid(pr.w / 2, pr.h / 2, pr.d / 2);
+      world.createCollider(
+        desc.setDensity(pr.density * P.densityScale).setFriction(P.friction).setCollisionGroups(GROUP_GROUND),
+        body,
+      );
+      props.push({ ...pr, body });
+    }
+  }
+
   return {
     world,
     ground,
+    groundColliders,
+    arena,
+    fixtures,
+    props,
     bodies,
     bodyList: [...groupBodies.values()].map((gb) => gb.body),
     bones,
@@ -263,7 +304,7 @@ export class Simulation3D {
     this.options = { ...SIM_DEFAULTS, ...options };
     this.creature = creature;
     this.genome = genome;
-    this.built = buildWorld3d(creature, this.options.strength);
+    this.built = buildWorld3d(creature, this.options.strength, this.options.objective);
     this.totalSteps = Math.round(this.options.duration / P.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
       this.dispose();
@@ -273,7 +314,7 @@ export class Simulation3D {
     this.stepCount = 0;
     const start = this.centerOfMass();
     this.startX = start.x;
-    this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps);
+    this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps, this.built.arena);
     this.done = false;
     this.coreTouched = false;
     this.exploded = false;
@@ -326,7 +367,7 @@ export class Simulation3D {
     }
     const com = this.centerOfMass();
     this.distance = com.x - this.startX;
-    this.tracker.update(com);
+    this.tracker.update(com, this.env());
     if (this.coreTouchesGround()) {
       this.coreTouched = true;
       this.finish();
@@ -337,6 +378,24 @@ export class Simulation3D {
       return false;
     }
     return true;
+  }
+
+  /** 置いた物の位置と、体から 1 つ目の物までの最短距離（物がなければ null） */
+  env() {
+    const { props, bones } = this.built;
+    if (!props.length) return null;
+    const pos = props.map((p) => {
+      const c = p.body.translation();
+      return { x: c.x, y: c.y, z: c.z };
+    });
+    const t = pos[0];
+    let reach = Infinity;
+    for (const b of bones) {
+      const { pos: c, rot } = boneTransform(b);
+      const h = rotate(rot, { x: 0, y: b.length / 2, z: 0 }, { x: 0, y: 0, z: 0 });
+      reach = Math.min(reach, segmentDistance(t, c.x - h.x, c.y - h.y, c.x + h.x, c.y + h.y, c.z - h.z, c.z + h.z));
+    }
+    return { props: pos, reach };
   }
 
   checkExplosion() {
@@ -353,13 +412,16 @@ export class Simulation3D {
   }
 
   coreTouchesGround() {
-    const { world, core, ground } = this.built;
+    const { world, core, groundColliders } = this.built;
     let touched = false;
-    world.contactPair(core.collider, ground, (manifold) => {
-      for (let i = 0; i < manifold.numContacts(); i++) {
-        if (manifold.contactDist(i) < P.touchDistance) touched = true;
-      }
-    });
+    for (const g of groundColliders) {
+      world.contactPair(core.collider, g, (manifold) => {
+        for (let i = 0; i < manifold.numContacts(); i++) {
+          if (manifold.contactDist(i) < P.touchDistance) touched = true;
+        }
+      });
+      if (touched) break;
+    }
     return touched;
   }
 

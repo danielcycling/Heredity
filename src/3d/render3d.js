@@ -1,6 +1,6 @@
 // 3D 描画（Three.js）：シーン、軌道カメラ、生き物の表示、再生部品 Player3D。
 
-import { OBJECTIVES } from '../objectives.js';
+import { OBJECTIVES, unitOf } from '../objectives.js';
 import * as THREE from '../../vendor/three/three.module.js';
 import { Simulation3D, initPhysics, boneTransform, jointWorldPosition } from './physics3d.js';
 
@@ -17,6 +17,9 @@ export const COLORS3D = {
   joint: 0x8b949e,
   start: 0x0aac23,
   bad: 0xeb6263,
+  terrain: 0x3a424c,
+  fixture: 0x4a525c,
+  prop: 0xe5b93b,
   select: 0xf2a600,
 };
 
@@ -239,11 +242,54 @@ export class CreatureView {
       this.group.add(m);
       return m;
     });
+    // 目標で置いた地形・台・物。地形と台は主役のぶんだけ描く
+    this.extraGeo = [];
+    this.extraMat = [];
+    this.propMeshes = [];
+    if (built.arena) {
+      const geo = (g) => (this.extraGeo.push(g), g);
+      const mk = (c, o = {}) => {
+        const m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.8, ...o });
+        this.extraMat.push(m);
+        return m;
+      };
+      if (!ghost) {
+        const tMat = mk(COLORS3D.terrain);
+        for (const t of built.arena.terrain) {
+          const m = new THREE.Mesh(geo(new THREE.BoxGeometry(t.w, t.h, t.d)), tMat);
+          m.position.set(t.x, t.y, 0);
+          m.receiveShadow = true;
+          this.group.add(m);
+        }
+        const fMat = mk(COLORS3D.fixture);
+        for (const f of built.fixtures) {
+          const m = new THREE.Mesh(geo(new THREE.BoxGeometry(f.w, f.h, f.d)), fMat);
+          m.position.set(f.x, f.y, 0);
+          m.castShadow = true;
+          m.receiveShadow = true;
+          this.group.add(m);
+        }
+      }
+      const pMat = mk(ghost ? color : COLORS3D.prop, { transparent: ghost, opacity, depthWrite: !ghost });
+      for (const p of built.props) {
+        const g = p.kind === 'ball' ? new THREE.SphereGeometry(p.r, 20, 14) : new THREE.BoxGeometry(p.w, p.h, p.d);
+        const m = new THREE.Mesh(geo(g), pMat);
+        m.castShadow = !ghost;
+        this.group.add(m);
+        this.propMeshes.push(m);
+      }
+    }
     scene.add(this.group);
     this.update();
   }
 
   update() {
+    this.built.props.forEach((p, i) => {
+      const t = p.body.translation();
+      const q = p.body.rotation();
+      this.propMeshes[i].position.set(t.x, t.y, t.z);
+      this.propMeshes[i].quaternion.set(q.x, q.y, q.z, q.w);
+    });
     this.built.bones.forEach((b, i) => {
       const { pos, rot } = boneTransform(b);
       this.boneMeshes[i].position.set(pos.x, pos.y, pos.z);
@@ -258,9 +304,11 @@ export class CreatureView {
   dispose() {
     this.scene.remove(this.group);
     this.group.traverse((o) => {
-      if (o.isMesh && o.geometry.type === 'SphereGeometry') o.geometry.dispose();
+      if (o.isMesh && o.geometry.type === 'SphereGeometry' && !this.extraGeo.includes(o.geometry)) o.geometry.dispose();
     });
     for (const m of [this.boneMat, this.coreMat, this.motorMat, this.jointMat]) m.dispose();
+    for (const g of this.extraGeo) g.dispose();
+    for (const m of this.extraMat) m.dispose();
   }
 }
 
@@ -400,9 +448,9 @@ export class Player3D {
     this.label.innerHTML = main
       ? this.sims.map((s, i) => {
           const e = this.entries[i];
-          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : ''].filter(Boolean).join('・');
+          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : ''].filter(Boolean).join('・');
           const color = i === 0 ? '#338ced' : '#e76624';
-          return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}m${s.done ? `　→ 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}</div>`;
+          return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `　→ 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}</div>`;
         }).join('')
       : '<div class="muted">再生する個体がありません</div>';
   }

@@ -1,5 +1,7 @@
 // 観察画面：最優秀個体の再生。スロー・早送り、過去の世代との見比べ。
 
+import { objectiveOf, unitOf } from '../objectives.js';
+
 const COLOR_A = '#338ced';
 const COLOR_B = '#e76624';
 
@@ -43,10 +45,11 @@ export class ReplayScreen {
     const ever = run ? run.ga.bestEver : null;
     const prevA = this.selA.value;
     const prevB = this.selB.value;
+    const u = unitOf(objectiveOf(run && run.simOptions));
     const opts = hist
       .slice()
       .reverse()
-      .map((h) => `<option value="${h.generation}">第${h.generation}世代（${h.best.toFixed(2)}m）${ever && ever.generation === h.generation ? ' ★最高' : ''}</option>`)
+      .map((h) => `<option value="${h.generation}">第${h.generation}世代（${h.best.toFixed(2)}${u}）${ever && ever.generation === h.generation ? ' ★最高' : ''}</option>`)
       .join('');
     this.selA.innerHTML = opts;
     this.selB.innerHTML = '<option value="">なし</option>' + opts;

@@ -12,6 +12,9 @@ export const COLORS = {
   motor: '#e76624',
   joint: '#8b949e',
   start: '#0aac23',
+  fixture: '#4a525c',
+  prop: '#e5b93b',
+  propEdge: '#7a5f14',
   bad: '#eb6263',
 };
 
@@ -132,6 +135,61 @@ export function drawCreature(ctx, view, built, opts = {}) {
     ctx.beginPath();
     ctx.arc(view.sx(p.x), view.sy(p.y), (j.def.motor ? 4 : 3) * dpr, 0, Math.PI * 2);
     ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** 目標で置いた地形・台・物を描く。地形と台は主役のぶんだけ、物は opts.alpha で半透明にもできる */
+export function drawArena(ctx, view, built, opts = {}) {
+  const { s, dpr } = view;
+  if (!built.arena) return;
+  ctx.save();
+  if (opts.statics !== false) {
+    // 地形（地面と同じ色）
+    ctx.fillStyle = COLORS.ground;
+    ctx.strokeStyle = COLORS.groundLine;
+    ctx.lineWidth = 2 * dpr;
+    for (const t of built.arena.terrain) {
+      const x = view.sx(t.x - t.w / 2);
+      const y = view.sy(t.y + t.h / 2);
+      ctx.fillRect(x, y, t.w * s, t.h * s);
+      ctx.beginPath();
+      ctx.moveTo(x, y + t.h * s);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x + t.w * s, y);
+      ctx.stroke();
+    }
+    ctx.fillStyle = COLORS.fixture;
+    for (const f of built.fixtures) {
+      ctx.fillRect(view.sx(f.x - f.w / 2), view.sy(f.y + f.h / 2), f.w * s, f.h * s);
+    }
+  }
+  ctx.globalAlpha = opts.alpha ?? 1;
+  for (const p of built.props) {
+    const c = p.body.getPosition();
+    const a = p.body.getAngle();
+    ctx.save();
+    ctx.translate(view.sx(c.x), view.sy(c.y));
+    ctx.rotate(-a);
+    ctx.fillStyle = COLORS.prop;
+    ctx.strokeStyle = COLORS.propEdge;
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.beginPath();
+    if (p.kind === 'ball') {
+      ctx.arc(0, 0, p.r * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // 回転が分かるように半径の線
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(p.r * s, 0);
+      ctx.stroke();
+    } else {
+      ctx.rect((-p.w / 2) * s, (-p.h / 2) * s, p.w * s, p.h * s);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
   }
   ctx.restore();
 }

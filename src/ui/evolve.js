@@ -1,7 +1,7 @@
 // 進化画面：GA を回し、世代・最高記録・平均とグラフを表示する。
 
 import { GA_DEFAULTS, SIM_DEFAULTS, STRENGTH_RANGE, defaultWorkerCount } from '../config.js';
-import { OBJECTIVES, OBJECTIVE_KEYS, objectiveOf } from '../objectives.js';
+import { OBJECTIVES, OBJECTIVE_KEYS, objectiveOf, unitOf } from '../objectives.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
 import { FitnessChart } from './chart.js';
 
@@ -83,7 +83,8 @@ export class EvolveScreen {
     const box = this.$('#evo-goal');
     const r = STRENGTH_RANGE;
     box.innerHTML = `
-      <label>目標<select id="goal-objective">${OBJECTIVE_KEYS.map((k) => `<option value="${k}">${OBJECTIVES[k].label}</option>`).join('')}</select></label>
+      <label>目標<select id="goal-objective">${[['体の動き', false], ['物・地形あり', true]].map(([g, arena]) =>
+        `<optgroup label="${g}">${OBJECTIVE_KEYS.filter((k) => !!OBJECTIVES[k].arena === arena).map((k) => `<option value="${k}">${OBJECTIVES[k].label}</option>`).join('')}</optgroup>`).join('')}</select></label>
       <p class="muted hint" id="goal-help"></p>
       <label>筋力<input type="range" id="goal-strength" min="${r.min}" max="${r.max}" step="${r.step}"><span class="range-val" id="goal-strength-val"></span></label>
       <p class="muted hint">モーターの最大トルクの倍率。弱いと地をはうように、強いと跳ねるように進化しやすくなります。</p>
@@ -215,9 +216,10 @@ export class EvolveScreen {
     const ever = run ? run.ga.bestEver : null;
     const set = (id, v) => { this.$(id).textContent = v; };
     set('#stat-gen', run ? String(run.ga.generation) : '—');
-    set('#stat-best', last ? `${last.best.toFixed(2)} m` : '—');
-    set('#stat-ever', ever ? `${ever.best.toFixed(2)} m（第${ever.generation}世代）` : '—');
-    set('#stat-avg', last ? `${last.avg.toFixed(2)} m` : '—');
+    const u = unitOf(objectiveOf(run ? run.simOptions : this.settings));
+    set('#stat-best', last ? `${last.best.toFixed(2)} ${u}` : '—');
+    set('#stat-ever', ever ? `${ever.best.toFixed(2)} ${u}（第${ever.generation}世代）` : '—');
+    set('#stat-avg', last ? `${last.avg.toFixed(2)} ${u}` : '—');
     set('#stat-speed', this.running && this.lastGenMs ? `${(this.lastGenMs / 1000).toFixed(2)} 秒/世代` : '');
     const so = run ? { ...SIM_DEFAULTS, ...run.simOptions } : null;
     set('#evo-creature', run
@@ -231,7 +233,7 @@ export class EvolveScreen {
     this.$('#evo-pause').disabled = !this.running;
     this.$('#evo-reset').disabled = !run;
     this.$('#evo-stale').hidden = !this.isStale();
-    this.chart.setData(hist);
+    this.chart.setData(hist, u);
 
     // プレビュー：これまでの最優秀が更新されたら差し替える
     if (ever && ever.generation !== this.previewGen && this.root.classList.contains('active')) {

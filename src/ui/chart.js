@@ -16,6 +16,7 @@ export class FitnessChart {
     this.tooltip = tooltip;
     this.ctx = canvas.getContext('2d');
     this.data = [];
+    this.unit = 'm';
     this.hover = -1;
     canvas.addEventListener('pointermove', (e) => this.onMove(e));
     canvas.addEventListener('pointerleave', () => {
@@ -25,7 +26,8 @@ export class FitnessChart {
     });
   }
 
-  setData(history) {
+  setData(history, unit = 'm') {
+    this.unit = unit;
     this.data = history;
     this.draw();
   }
@@ -75,7 +77,7 @@ export class FitnessChart {
       ctx.lineTo(W - pad.r, y);
       ctx.stroke();
       ctx.fillStyle = INK2;
-      ctx.fillText(fmt(v) + 'm', pad.l - 6 * dpr, y);
+      ctx.fillText(fmt(v) + this.unit, pad.l - 6 * dpr, y);
     }
     // x 軸（世代）
     ctx.textAlign = 'center';
@@ -161,7 +163,7 @@ export class FitnessChart {
     this.tooltip.innerHTML =
       `<b>第 ${d.generation} 世代</b>` +
       SERIES.map(
-        (s) => `<div><span class="sw" style="background:${s.color}"></span>${s.label} <b>${d[s.key].toFixed(2)}m</b></div>`,
+        (s) => `<div><span class="sw" style="background:${s.color}"></span>${s.label} <b>${d[s.key].toFixed(2)}${this.unit}</b></div>`,
       ).join('');
     const tx = L.x(this.hover) / L.dpr;
     const box = this.canvas.parentElement.getBoundingClientRect();

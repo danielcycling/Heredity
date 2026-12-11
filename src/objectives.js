@@ -1,5 +1,6 @@
 // 進化の目標（適応度の決め方）。2D/3D 共通。
-// どれも単位は m。重心(COM)の動きだけで決まり、体の形や動き方には口を出さない。
+// 体の形や動き方には口を出さず、重心(COM)や置いた物の動きだけで決める。
+// arena: true の目標は地形や物を置く（src/arena.js）。unit は表示用。
 
 export const OBJECTIVES = {
   distance: {
@@ -22,7 +23,28 @@ export const OBJECTIVES = {
     short: '平均の高さ',
     help: '試行時間全体で平均した、開始時からの重心の高さ。途中で終わった残りの時間は 0 として数える。',
   },
+  topple: {
+    label: '箱落とし',
+    short: '得点',
+    unit: '点',
+    arena: true,
+    help: '前方の台の上の箱を、できるだけ早く落とす。落とせば 10〜20 点（早いほど高い）。落とせなければ、箱にいちばん近づけた度合いで 0〜10 点。',
+  },
+  soccer: {
+    label: 'ボール運び',
+    short: 'ボール',
+    arena: true,
+    help: '前方に置いたボールを、前（右）へどれだけ運べたか。',
+  },
+  stairs: {
+    label: '階段のぼり',
+    short: '距離',
+    arena: true,
+    help: '前方の上り階段（体の大きさに合わせた段差）を越えて、重心が前へ進んだ距離。',
+  },
 };
+
+export const unitOf = (k) => (OBJECTIVES[k] && OBJECTIVES[k].unit) || 'm';
 
 export const OBJECTIVE_KEYS = Object.keys(OBJECTIVES);
 export const DEFAULT_OBJECTIVE = 'distance';
@@ -37,8 +59,17 @@ export function objectiveOf(options) {
  * start / update には { x, y, z? } を渡す（2D は z なし）。
  */
 export class ScoreTracker {
-  constructor(objective, start, totalSteps) {
+  /**
+   * arena: arenaFor() の結果（物を置く目標のみ）
+   * update() の env: { props: [{x,y,z}], reach: 体から props[0] までの最短距離 }
+   */
+  constructor(objective, start, totalSteps, arena = null) {
     this.objective = OBJECTIVES[objective] ? objective : DEFAULT_OBJECTIVE;
+    this.arena = arena;
+    this.prop0 = null; // props[0] の開始位置
+    this.reach0 = null;
+    this.minReach = Infinity;
+    this.fellAt = -1; // 箱が落ちたステップ
     this.start = { x: start.x, y: start.y, z: start.z || 0 };
     this.totalSteps = totalSteps;
     this.steps = 0;
@@ -47,8 +78,20 @@ export class ScoreTracker {
     this.last = this.start;
   }
 
-  update(com) {
+  update(com, env) {
     this.steps++;
+    if (env && env.props && env.props.length) {
+      const p = env.props[0];
+      if (!this.prop0) this.prop0 = { ...p };
+      this.propNow = p;
+      if (Number.isFinite(env.reach)) {
+        if (this.reach0 === null) this.reach0 = env.reach;
+        this.minReach = Math.min(this.minReach, env.reach);
+      }
+      if (this.objective === 'topple' && this.fellAt < 0 && this.arena && p.y < this.arena.fallY) {
+        this.fellAt = this.steps;
+      }
+    }
     this.last = { x: com.x, y: com.y, z: com.z || 0 };
     const rise = com.y - this.start.y;
     if (rise > this.maxRise) this.maxRise = rise;
@@ -66,6 +109,14 @@ export class ScoreTracker {
         return this.maxRise;
       case 'stand':
         return this.sumRise / Math.max(1, this.totalSteps);
+      case 'topple': {
+        if (this.fellAt >= 0) return 10 + 10 * (1 - this.fellAt / Math.max(1, this.totalSteps));
+        if (this.reach0 === null || this.reach0 <= 0) return 0;
+        const closer = 1 - this.minReach / this.reach0;
+        return 9.99 * Math.min(1, Math.max(0, closer));
+      }
+      case 'soccer':
+        return this.prop0 && this.propNow ? this.propNow.x - this.prop0.x : 0;
       default:
         return p.x - s.x;
     }
