@@ -1,6 +1,6 @@
 // 3D 描画（Three.js）：シーン、軌道カメラ、生き物の表示、再生部品 Player3D。
 
-import { OBJECTIVES, unitOf, duelText, footballText } from '../objectives.js';
+import { OBJECTIVES, unitOf, duelText, footballText, fitnessText } from '../objectives.js';
 import { contestText, contestSpan } from '../contest.js';
 import { royaleText } from '../royale.js';
 import { PHYSICS } from '../config.js';
@@ -557,7 +557,7 @@ export class Player3D {
           const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? duelText(s, e) : '', s.football ? footballText(s, e) : '', s.contest ? contestText(s, PHYSICS.dt, e) : '', s.royale ? royaleText(s) : '', s.race && s.tracker.finishAt >= 0 ? `ゴール ${(s.tracker.finishAt * PHYSICS.dt).toFixed(2)}秒` : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
           const color = i === 0 || e.solid ? e.color || '#338ced' : '#e76624';
           if (e.duelText || e.versus) return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒${s.race ? `　${s.distance.toFixed(2)}m` : ''}${flags ? `（${flags}）` : ''}</div>`;
-          return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `　→ 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}</div>`;
+          return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `　${fitnessText(s)}` : ''}${flags ? `（${flags}）` : ''}</div>`;
         }).join('')
       : '<div class="muted">再生する個体がありません</div>';
   }

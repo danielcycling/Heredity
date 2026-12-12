@@ -359,6 +359,14 @@ export class EvolveScreen {
       }]);
       this.player.play();
     }
+    const note = this.$('#preview-note');
+    if (note) {
+      const versus = run && VERSUS.includes(objectiveOf(run.simOptions)) && this.cpuOf(run);
+      note.hidden = !versus;
+      note.textContent = versus
+        ? `グラフの適応度は、練習相手（${run.simOptions.sparringOnly ? 'CPU だけ' : 'CPU と、その世代の集団から選んだ相手'}）との試合の平均です。ここでは CPU との 1 試合だけを再生するので、グラフの値とは違うことがあります。`
+        : '';
+    }
     this.renderTable(hist);
   }
 

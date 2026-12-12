@@ -4,6 +4,17 @@
 
 import { CONTESTS, CONTEST_KEYS, isContest, contestState, contestUpdate, contestScore } from './contest.js';
 
+/**
+ * 再生ラベルの「→ 適応度」の部分（終わってから）。進化のグラフの値と同じ。
+ * 得点と違うときは理由（コア接地の減点・爆発）も添える
+ */
+export function fitnessText(s) {
+  if (!s.done) return '';
+  const p = s.options.corePenalty;
+  const why = s.exploded ? '（爆発で 0）' : s.coreTouched && s.score > 0 && p !== 1 ? `（コア接地で ×${p}）` : '';
+  return `→ 適応度 ${s.fitness.toFixed(2)}${why}`;
+}
+
 export const OBJECTIVES = {
   distance: {
     group: 'body',

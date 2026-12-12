@@ -1,7 +1,7 @@
 // シミュレーションを再生して描画する部品。観察画面と進化画面のプレビューで使う。
 // 主役 1 体＋比較用のゴースト 1 体まで。
 
-import { OBJECTIVES, unitOf, duelText, footballText } from '../objectives.js';
+import { OBJECTIVES, unitOf, duelText, footballText, fitnessText } from '../objectives.js';
 import { contestText, contestSpan } from '../contest.js';
 import { royaleText } from '../royale.js';
 import { Simulation } from '../physics/simulate.js';
@@ -158,7 +158,7 @@ export class Player {
       ctx.fillText(
         e.duelText || e.versus // 対戦画面：適応度は出さず、勝敗・得点・進んだ距離だけ
           ? `${e.label || ''}  ${s.time.toFixed(1)}秒${s.race ? `  ${s.distance.toFixed(2)}m` : ''}${flags ? `（${flags}）` : ''}`
-          : `${e.label || ''}  ${s.time.toFixed(1)}秒  ${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `  → 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}`,
+          : `${e.label || ''}  ${s.time.toFixed(1)}秒  ${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `  ${fitnessText(s)}` : ''}${flags ? `（${flags}）` : ''}`,
         24 * view.dpr,
         y,
       );

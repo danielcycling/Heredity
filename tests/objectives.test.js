@@ -450,3 +450,12 @@ test('2 段の荷物運び：荷物が 2 つ積まれる', () => {
   assert.equal(a.props.length, 2);
   assert.ok(a.props[1].y > a.props[0].y);
 });
+
+test('再生ラベルの適応度は、コア接地の減点や爆発の理由を添える（グラフの値と同じ）', async () => {
+  const { fitnessText } = await import('../src/objectives.js');
+  const base = { done: true, options: { corePenalty: 0.5 }, exploded: false, coreTouched: false, score: 2, fitness: 2 };
+  assert.equal(fitnessText({ ...base, done: false }), '');
+  assert.equal(fitnessText(base), '→ 適応度 2.00');
+  assert.equal(fitnessText({ ...base, coreTouched: true, fitness: 1 }), '→ 適応度 1.00（コア接地で ×0.5）');
+  assert.equal(fitnessText({ ...base, exploded: true, fitness: 0 }), '→ 適応度 0.00（爆発で 0）');
+});
