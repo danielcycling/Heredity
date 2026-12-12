@@ -328,7 +328,11 @@ export class VersusScreen {
         const one = (side) => (b.status[side] === 'finish' ? `ゴール ${sec(b.finish[side])}` : `${b.dist[side].toFixed(2)}m${b.status[side] === 'down' ? '（転倒）' : b.status[side] === 'exploded' ? '（爆発）' : b.status[side] === 'fell' ? '（落下）' : ''}`);
         return `<span style="color:${BLUE}">${one('a')}</span> ／ <span style="color:${RED}">${one('b')}</span>`;
       }
-      if (mode === 'football') return `${b.goals.a} − ${b.goals.b}${b.golden && b.winner ? '（ゴールデンゴール）' : ''}`;
+      if (mode === 'football') {
+        // ボール支配：青から見たボールの平均の位置（+ なら赤の陣地）
+        const v = Math.round(b.ball.a * 100);
+        return `${b.goals.a} − ${b.goals.b}${b.golden && b.winner ? '（ゴールデンゴール）' : ''}<span class="muted small">　支配 ${v > 0 ? '青' : v < 0 ? '赤' : '—'}${v ? ` ${Math.abs(v)}%` : ''}</span>`;
+      }
       return (HOW_LABEL[b.how] || '') + (b.fly >= 0.05 ? `（場外へ ${b.fly.toFixed(1)}m）` : '');
     };
     const tagOf = (bi) => (mode === 'race' ? '' : bi === 2 ? '延長' : mode === 'football' ? (bi === 0 ? '前半' : '後半') : `${bi + 1}本目`);
@@ -347,14 +351,14 @@ export class VersusScreen {
     const cond = mode === 'race'
       ? `${envText}・コース：${(RACE_COURSES[options.course] || RACE_COURSES.flat).label}・${RACE_DISTANCE[this.kit.dim]}m・制限 ${options.duration} 秒（重心がゴールの線を越えたらゴール。どちらもゴールしなければ進んだ距離で判定）`
       : mode === 'football'
-        ? `${envText}・前半・後半 各 ${options.duration} 秒（同点なら延長：間合い ${EXTRA.spacing} 倍・${options.duration * EXTRA.duration} 秒・先に 1 点取った方の勝ち）`
+        ? `${envText}・前半・後半 各 ${options.duration} 秒（同点なら延長：間合い ${EXTRA.spacing} 倍・${options.duration * EXTRA.duration} 秒・先に 1 点取った方の勝ち。延長も 0−0 なら、ボールが平均してどちらの陣地にあったかで判定）`
         : `${envText}・1 本 ${options.duration} 秒（延長は間合い ${EXTRA.spacing} 倍・${options.duration * EXTRA.duration} 秒）`;
     // 試合の結果の数字：相撲は勝った本数、サッカーは得点（延長を含めない）、レースはなし
     const score = (m) => {
       if (mode === 'race') return '';
       if (mode === 'football') {
         const g = m.result.bouts.slice(0, 2).reduce((t, b) => ({ a: t.a + b.goals.a, b: t.b + b.goals.b }), { a: 0, b: 0 });
-        return `（${g.a}−${g.b}${m.result.bouts.length > 2 ? '・延長' : ''}）`;
+        return `（${g.a}−${g.b}${m.result.bouts.length > 2 ? '・延長' : ''}${m.result.judge ? '・判定' : ''}）`;
       }
       return `（${m.result.wins.a}−${m.result.wins.b}）`;
     };

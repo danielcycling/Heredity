@@ -61,7 +61,7 @@ export function duelArena(length, dim) {
  */
 export function footballArena(L, H, dim) {
   const r = Math.max(dim === '3d' ? 0.06 : 0.1, 0.25 * H);
-  const F = Math.max(dim === '3d' ? 1 : 2.5, 2 * L);
+  const F = Math.max(dim === '3d' ? 0.8 : 2.5, 1.5 * L); // ゴールの線（中心からの距離）
   const a = {
     ...empty(),
     allowCoreTouch: true,

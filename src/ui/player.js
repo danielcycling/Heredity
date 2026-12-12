@@ -133,7 +133,7 @@ export class Player {
       drawCreature(ctx, view, this.sims[i].built, {
         alpha: i === 0 || e.solid ? 1 : 0.4,
         coreColor: e.color,
-        boneColor: (this.sims[i].built.opp || e.solid) && e.color ? tint(e.color) : undefined,
+        boneColor: (this.sims[i].built.opp || e.solid || e.versus) && e.color ? tint(e.color) : undefined,
       });
     }
     // 左上に状態

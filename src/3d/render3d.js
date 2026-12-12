@@ -389,7 +389,7 @@ export class Player3D {
       const v = new CreatureView(this.stage.scene, s.built, {
         color: i === 0 || e.solid ? hex(e.color, COLORS3D.core) : COLORS3D.ghost,
         ghost: i > 0 && !e.solid,
-        tint: s.built.opp || e.solid ? 0.3 : 0,
+        tint: s.built.opp || e.solid || e.versus ? 0.3 : 0,
         statics: i === 0,
       });
       if (i > 0 && e.solid) v.group.position.z = e.offsetZ || 0;
@@ -413,6 +413,7 @@ export class Player3D {
       const arena = this.sims[0].built.arena;
       const ring = this.sims[0].duel && arena ? arena.ring : this.sims[0].football && arena ? arena.football.F + arena.football.depth : 0;
       if (ring) this.orbit.dist = Math.max(this.orbit.dist, ring * 1.8);
+      this.baseDist = this.orbit.dist;
       this.orbit.update();
       this.startLine.position.x = this.sims[0].startX;
       this.startLine.visible = !two; // 対決にスタートラインはない
@@ -492,6 +493,9 @@ export class Player3D {
         const o = this.sims[1].centerOfMass();
         c.x = (c.x + o.x) / 2;
         c.z = (c.z + o.z + (this.entries[1].offsetZ || 0)) / 2;
+        // 差が開いたら、2 体とも入るように引く
+        const want = Math.max(this.baseDist || 2.4, Math.abs(main.centerOfMass().x - o.x) * 1.3 + 1);
+        this.orbit.dist += (want - this.orbit.dist) * 0.05;
       }
       if (Number.isFinite(c.x)) {
         // カメラは主役の重心を追う

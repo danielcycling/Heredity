@@ -440,6 +440,10 @@ export class ScoreTracker {
       }
       case 'football':
         return 10 * (this.goals.a - this.goals.b) + 5 * this.ballMean;
+      case 'race':
+        // ゴールしたら ゴールの距離 ×（1 ＋ 残り時間の割合）。早いほど高い。ゴールしなければ進んだ距離
+        if (this.finishAt >= 0) return this.arena.finish * (2 - this.finishAt / Math.max(1, this.totalSteps));
+        return p.x - s.x;
       case 'backward':
         return s.x - p.x;
       case 'spin':

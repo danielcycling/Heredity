@@ -14,7 +14,9 @@
 //  サッカー（football）
 //   - ボールを相手のゴールに入れたら 1 点。入ったら全員とボールを最初の位置に戻して続ける
 //   - 前半（青が左）と後半（左右を入れ替え）の合計得点で勝ち負け
-//   - 同点なら延長（間合いを広げ、時間 1.5 倍、先に 1 点取った方の勝ち）。0−0 なら引き分け
+//   - 同点なら延長（間合いを広げ、時間 1.5 倍、先に 1 点取った方の勝ち）
+//   - 延長も 0−0 なら判定：全部の時間を通したボールの平均の位置（相手の陣地にあったほど良い。
+//     ゴールの線で ±1）の差で決める。差が BALL_MARGIN 未満なら引き分け
 //  レース（race）
 //   - 2 体が別々に同じコースを走る（ぶつからない）。重心が先にゴールの線を越えた方の勝ち。同時なら引き分け
 //   - どちらもゴールしなければ、進んだ距離で判定（差が JUDGE_MARGIN 未満の割合なら引き分け）
@@ -29,6 +31,7 @@ export const MODES = {
 };
 export const MODE_KEYS = Object.keys(MODES);
 export const MATCH_DEFAULTS = { duration: 10, env: 'normal', mode: 'duel', course: 'flat' };
+export const BALL_MARGIN = 0.05; // サッカーの判定（ボール支配）で引き分けにする差
 export const JUDGE_MARGIN = 0.02;
 export const EXTRA = { spacing: 2, duration: 1.5 };
 export const POINTS = { win: 3, draw: 1, lose: 0 };
@@ -97,7 +100,8 @@ export async function playMatches(fighters, pairs, options, runBouts, onProgress
         const goals = { [p.left]: g.a, [right]: g.b };
         const winner = goals.a > goals.b ? 'a' : goals.b > goals.a ? 'b' : null;
         const at = p.golden && r.goalLog && r.goalLog.length ? r.goalLog[0].step : r.steps;
-        res.bouts.push({ left: p.left, winner, how: r.exploded ? 'draw' : winner ? 'goal' : 'draw', goals, golden: p.golden, time: at * PHYSICS.dt, spacing: p.spacing, duration: p.duration });
+        const ball = r.exploded ? 0 : r.ball || 0; // 左から見たボールの平均の位置
+        res.bouts.push({ left: p.left, winner, how: r.exploded ? 'draw' : winner ? 'goal' : 'draw', goals, ball: { [p.left]: ball, [right]: -ball }, golden: p.golden, time: at * PHYSICS.dt, spacing: p.spacing, duration: p.duration });
         res.wins.a += goals.a;
         res.wins.b += goals.b;
         return;
@@ -124,6 +128,21 @@ export async function playMatches(fighters, pairs, options, runBouts, onProgress
   for (const m of matches) {
     const w = m.result.wins;
     m.result.winner = w.a > w.b ? 'a' : w.b > w.a ? 'b' : null;
+    if (football && !m.result.winner) {
+      // 延長も 0−0：ボール支配（全部の時間で重みをつけた平均）で判定
+      let sum = 0;
+      let t = 0;
+      for (const b of m.result.bouts) {
+        sum += b.ball.a * b.time;
+        t += b.time;
+      }
+      const v = t > 0 ? sum / t : 0;
+      m.result.ball = v;
+      if (Math.abs(v) >= BALL_MARGIN) {
+        m.result.winner = v > 0 ? 'a' : 'b';
+        m.result.judge = true;
+      }
+    }
   }
   return matches;
 }
