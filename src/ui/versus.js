@@ -2,12 +2,14 @@
 //
 // kit: {
 //   dim, storage（createStorage の戻り値）, normalize, motorCount(creature),
-//   massOf(creature) → kg（Promise でも可）, createPool(size), createPlayer(canvas, opts)
+//   massOf(creature) → kg（Promise でも可）, createPool(size), createPlayer(canvas, opts), cpus
 // }
+// CPU（弱・中・強・最強。src/cpu.js）は組み込みの選手として、いつも名簿の最初に並ぶ（消せない）。
 
 import { OBJECTIVES, unitOf } from '../objectives.js';
 import { ENVIRONMENTS, ENV_KEYS } from '../environments.js';
 import { defaultWorkerCount } from '../config.js';
+import { cpuFighters } from '../cpu.js';
 import { playMatches, roundRobinPairs, standings, boutJob, normalizeFighter, HOW_LABEL, MATCH_DEFAULTS, EXTRA } from '../match.js';
 
 const BLUE = '#338ced';
@@ -101,8 +103,17 @@ export class VersusScreen {
     });
   }
 
+  /** 登録した選手と CPU（名前 → 選手）。CPU と同じ名前の登録は CPU が優先 */
   fighters() {
-    return this.kit.storage.listFighters();
+    const all = { ...this.kit.storage.listFighters() };
+    for (const f of cpuFighters(this.kit.cpus)) all[f.name] = f;
+    return all;
+  }
+
+  /** 名簿の並び：CPU（弱→最強）、そのあと登録した選手を名前順 */
+  sortedNames(all) {
+    const cpu = cpuFighters(this.kit.cpus).map((f) => f.name);
+    return cpu.filter((n) => all[n]).concat(Object.keys(all).filter((n) => !all[n].builtin).sort((a, b) => a.localeCompare(b, 'ja')));
   }
 
   onShow() {
@@ -157,6 +168,7 @@ export class VersusScreen {
     const name = btn.dataset.name;
     const f = this.fighters()[name];
     if (!f) return;
+    if (f.builtin && btn.dataset.act !== 'export') return; // CPU は消せない・名前を変えられない
     if (btn.dataset.act === 'export') {
       this.kit.storage.downloadJSON(`${name}.${this.kit.dim === '3d' ? 'fighter3d' : 'fighter'}.json`, this.kit.storage.fighterFileData(f));
     } else if (btn.dataset.act === 'delete') {
@@ -185,15 +197,20 @@ export class VersusScreen {
 
   renderRoster() {
     const all = this.fighters();
-    const names = Object.keys(all).sort((a, b) => a.localeCompare(b, 'ja'));
+    const names = this.sortedNames(all);
     for (const n of [...this.entered]) if (!all[n]) this.entered.delete(n);
     const box = this.$('#vs-roster');
-    if (!names.length) {
-      box.innerHTML = '<p class="muted">まだ選手がいません。「今の進化の最高を登録」か「選手ファイルを読み込む」で登録してください。「③ 観る」からも、選んだ世代を登録できます。</p>';
-      return;
-    }
-    box.innerHTML = names.map((n) => {
+    const note = names.some((n) => !all[n].builtin) ? ''
+      : '<p class="muted">自分の選手は「今の進化の最高を登録」か「選手ファイルを読み込む」で登録できます。「③ 観る」からも、選んだ世代を登録できます。</p>';
+    box.innerHTML = note + names.map((n) => {
       const f = all[n];
+      if (f.builtin) {
+        return `<div class="fighter cpu">
+        <label class="check"><input type="checkbox" data-enter="${esc(n)}" ${this.entered.has(n) ? 'checked' : ''}> <b>${esc(n)}</b></label>
+        <span class="muted small">組み込みの CPU・${esc(f.creature.name)}・筋力 ×${Number(f.strength).toFixed(2)}・モーター ${this.kit.motorCount(f.creature)}・体重 <span data-mass="${esc(n)}">…</span></span>
+        <span class="fighter-btns"><button data-act="export" data-name="${esc(n)}">書き出し</button></span>
+      </div>`;
+      }
       const o = OBJECTIVES[f.objective];
       const env = ENVIRONMENTS[f.env];
       const info = [
@@ -236,7 +253,7 @@ export class VersusScreen {
   async start() {
     if (this.running) return;
     const all = this.fighters();
-    const names = Object.keys(all).sort((a, b) => a.localeCompare(b, 'ja')).filter((n) => this.entered.has(n));
+    const names = this.sortedNames(all).filter((n) => this.entered.has(n));
     if (names.length < 2) return;
     let fighters;
     try {

@@ -8,7 +8,7 @@ import { motorJoints as motorJoints3d } from '../src/3d/creature3d.js';
 import { initPhysics, Simulation3D, evaluate3dSync } from '../src/3d/physics3d.js';
 import { GeneticAlgorithm, randomGenome } from '../src/ga/ga.js';
 import { Rng } from '../src/rng.js';
-import { SPARRING, scarecrowCandidates, stillGenome, createScarecrow, pickOpponents, cleanScarecrow } from '../src/ga/sparring.js';
+import { SPARRING, pickOpponents } from '../src/ga/sparring.js';
 
 before(async () => {
   await initPhysics();
@@ -97,41 +97,38 @@ test('相手の一覧と戦った平均が適応度（2D・3D）', () => {
   assert.ok(Math.abs(a3.fitness - (e3[0] + e3[1]) / 2) < 1e-9);
 });
 
-test('かかし：大きく動く候補のうち、動かない体を一番押せたものを選ぶ', async () => {
-  const n = motorJoints(q).length;
-  const cands = scarecrowCandidates(n, 5);
-  assert.equal(cands.length, SPARRING.candidates);
-  for (const g of cands) for (let i = 0; i < g.length; i += 3) assert.ok(g[i] >= SPARRING.minAmplitude && g[i] <= 1);
-  assert.deepEqual(scarecrowCandidates(n, 5), cands); // 同じシードなら同じ
-  const sc = await createScarecrow(n, 5, async (gs, opp) => {
-    assert.deepEqual(opp, stillGenome(n));
-    return gs.map((_, k) => (k === 7 ? 3 : 0));
-  });
-  assert.deepEqual(sc, cands[7]);
-  assert.equal(cleanScarecrow(sc, n), sc);
-  assert.equal(cleanScarecrow([1, 2], n), null);
-  assert.equal(cleanScarecrow(null, n), null);
-});
-
-test('かかしは動かない相手を押せる（実際の物理で）', async () => {
-  const n = motorJoints(q).length;
-  const sc = await createScarecrow(n, 1, async (gs, opponent) => gs.map((g) => evaluate(q, g, { objective: 'duel', opponent }).fitness));
-  assert.ok(evaluate(q, sc, { objective: 'duel', opponent: stillGenome(n) }).fitness > 0);
-});
-
-test('対決の相手選び：かかし＋集団から 3 体、重複なし・最強を含む・同じ状態なら同じ相手', async () => {
+test('対決の相手選び：CPU＋集団から 3 体、重複なし・最強を含む・同じ状態なら同じ相手', async () => {
   const n = motorJoints(q).length;
   const ga = new GeneticAlgorithm(n, { populationSize: 10, seed: 5 });
-  const sc = scarecrowCandidates(n, 1)[0];
-  const first = pickOpponents(ga, sc);
+  const cpu = { genome: randomGenome(n, new Rng(1)), creature: q, strength: 1 };
+  const first = pickOpponents(ga, cpu);
   assert.equal(first.length, 1 + SPARRING.rivals);
-  assert.deepEqual(first[0], sc);
-  assert.deepEqual(pickOpponents(ga, sc), first);
-  assert.equal(pickOpponents(ga).length, SPARRING.rivals); // かかしなし
+  assert.equal(first[0], cpu);
+  assert.deepEqual(pickOpponents(ga, cpu), first);
+  assert.equal(pickOpponents(ga).length, SPARRING.rivals); // CPU なし
+  assert.deepEqual(pickOpponents(ga, cpu, { cpuOnly: true }), [cpu]); // CPU だけ
   await ga.step(async (pop) => pop.map((_, i) => i));
-  const next = pickOpponents(ga, sc);
+  const next = pickOpponents(ga, cpu);
   assert.deepEqual(next[1], ga.bestEver.bestGenome);
-  for (let i = 0; i < next.length; i++) for (let j = i + 1; j < next.length; j++) assert.notDeepEqual(next[i], next[j]);
+  for (let i = 1; i < next.length; i++) for (let j = i + 1; j < next.length; j++) assert.notDeepEqual(next[i], next[j]);
+});
+
+test('対決の相手の一覧に、別の体の相手（{ genome, creature, strength }）を混ぜられる', () => {
+  const n = motorJoints(q).length;
+  const g = randomGenome(n, new Rng(3));
+  const other = SAMPLES[2];
+  const og = randomGenome(motorJoints(other).length, new Rng(4));
+  const opp = { genome: og, creature: other, strength: 2 };
+  const self = randomGenome(n, new Rng(5));
+  const one = evaluate(q, g, { objective: 'duel', duration: 2, opponent: og, oppCreature: other, oppStrength: 2 }).fitness;
+  const two = evaluate(q, g, { objective: 'duel', duration: 2, opponent: self }).fitness;
+  const avg = evaluate(q, g, { objective: 'duel', duration: 2, opponents: [opp, self] });
+  assert.ok(Math.abs(avg.fitness - (one + two) / 2) < 1e-9);
+  const og3 = randomGenome(motorJoints3d(SAMPLES3D[1]).length, new Rng(6));
+  const g3 = randomGenome(motorJoints3d(q3).length, new Rng(7));
+  const a = evaluate3dSync(q3, g3, { objective: 'duel', duration: 1, opponent: og3, oppCreature: SAMPLES3D[1], oppStrength: 1.5 }).fitness;
+  const b = evaluate3dSync(q3, g3, { objective: 'duel', duration: 1, opponents: [{ genome: og3, creature: SAMPLES3D[1], strength: 1.5 }] }).fitness;
+  assert.ok(Math.abs(a - b) < 1e-9);
 });
 
 test('2D の左右反転した相手は、同じ遺伝子ならほぼ鏡写しに動く', () => {

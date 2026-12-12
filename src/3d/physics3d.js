@@ -664,9 +664,10 @@ export async function evaluate3d(creature, genome, options) {
 
 /** initPhysics() 済みの前提で 1 個体を評価する */
 export function evaluate3dSync(creature, genome, options = {}) {
-  // 対決：相手の一覧（opponents）があれば、それぞれと戦った平均
+  // 対決：相手の一覧（opponents）があれば、それぞれと戦った平均。
+  // 相手は遺伝子だけ（同じ体）か { genome, creature, strength }（別の体。CPU など）
   if (options.objective === 'duel' && options.opponents && options.opponents.length) {
-    const results = options.opponents.map((opponent) => evaluate3dSync(creature, genome, { ...options, opponents: null, opponent }));
+    const results = options.opponents.map((opponent) => evaluate3dSync(creature, genome, { ...options, opponents: null, ...oppOptions(opponent) }));
     return { ...results[0], fitness: results.reduce((a, r) => a + r.fitness, 0) / results.length, matches: results.length };
   }
   const sim = new Simulation3D(creature, genome, options);
@@ -675,4 +676,9 @@ export function evaluate3dSync(creature, genome, options = {}) {
   } finally {
     sim.dispose();
   }
+}
+
+/** opponents の 1 件を評価オプションに直す */
+function oppOptions(o) {
+  return Array.isArray(o) ? { opponent: o } : { opponent: o.genome, oppCreature: o.creature, oppStrength: o.strength };
 }

@@ -108,6 +108,15 @@ export function drawBackground(ctx, view, opts = {}) {
 }
 
 /** シミュレーション中の生き物を描く。opts.alpha で半透明（比較用のゴースト） */
+/** 2 つの色 '#rrggbb' を混ぜる（t = 0 で a、1 で b） */
+export function mixColor(a, b, t) {
+  const p = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const ok = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+  if (!ok(a) || !ok(b)) return a;
+  const [x, y] = [p(a), p(b)];
+  return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+
 export function drawCreature(ctx, view, built, opts = {}) {
   const { s, dpr } = view;
   ctx.save();

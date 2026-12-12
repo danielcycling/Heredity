@@ -219,13 +219,14 @@ function capsuleGeometry(radius, length) {
 
 /** シミュレーション中の生き物を表示する */
 export class CreatureView {
-  constructor(scene, built, { color = COLORS3D.core, ghost = false } = {}) {
+  constructor(scene, built, { color = COLORS3D.core, ghost = false, tint = 0 } = {}) {
     this.scene = scene;
     this.built = built;
     this.group = new THREE.Group();
     const opacity = ghost ? 0.35 : 1;
     const mat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, transparent: ghost, opacity, depthWrite: !ghost });
-    this.boneMat = mat(ghost ? color : COLORS3D.bone);
+    // tint：骨に体の色を混ぜる割合（対決で、どちらの体かわかるように）
+    this.boneMat = mat(ghost ? color : new THREE.Color(COLORS3D.bone).lerp(new THREE.Color(color), tint));
     this.coreMat = mat(color);
     this.motorMat = mat(COLORS3D.motor);
     this.jointMat = mat(COLORS3D.joint);
@@ -384,10 +385,11 @@ export class Player3D {
     this.views = this.sims.map((s, i) => new CreatureView(this.stage.scene, s.built, {
       color: i === 0 ? hex(this.entries[i].color, COLORS3D.core) : COLORS3D.ghost,
       ghost: i > 0,
+      tint: s.built.opp ? 0.3 : 0,
     }));
     // 対決の相手（ふだんはオレンジ）
     this.sims.forEach((s, i) => {
-      if (s.built.opp) this.views.push(new CreatureView(this.stage.scene, s.built.opp, { color: hex(this.entries[i].oppColor, COLORS3D.ghost) }));
+      if (s.built.opp) this.views.push(new CreatureView(this.stage.scene, s.built.opp, { color: hex(this.entries[i].oppColor, COLORS3D.ghost), tint: 0.3 }));
     });
     this.acc = 0;
     this.holdFrames = 0;

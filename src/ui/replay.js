@@ -2,15 +2,17 @@
 
 import { objectiveOf, unitOf } from '../objectives.js';
 import { fighterFromRun } from './versus.js';
+import { CPU_LEVELS, cpuName, cpuOpponent } from '../cpu.js';
 
 const COLOR_A = '#338ced';
 const COLOR_B = '#e76624';
 
 export class ReplayScreen {
-  /** kit: { createPlayer(canvas, opts) }（2D/3D で違う再生部品） */
+  /** kit: { createPlayer(canvas, opts), cpus }（2D/3D で違う再生部品と CPU） */
   constructor(root, app, kit) {
     this.root = root;
     this.app = app;
+    this.kit = kit;
     this.$ = (sel) => root.querySelector(sel);
     this.player = kit.createPlayer(this.$('#replay-canvas'), {
       scale: 60,
@@ -61,17 +63,20 @@ export class ReplayScreen {
       .join('');
     this.selA.innerHTML = opts;
     const duel = objectiveOf(run && run.simOptions) === 'duel';
-    this.selB.innerHTML = `<option value="">${duel && run.scarecrow ? 'かかし' : 'なし'}</option>` + opts;
-    // 選択を保つ。なければ A は歴代最高、B はなし
+    // 押し出し相撲：B は CPU か、ほかの世代（「なし」は使わない）
+    const cpuOpts = duel ? `<optgroup label="CPU">${CPU_LEVELS.map((l) => `<option value="cpu:${l.id}">${cpuName(l.id)}</option>`).join('')}</optgroup>` : '';
+    this.selB.innerHTML = (duel ? cpuOpts + `<optgroup label="世代">${opts}</optgroup>` : '<option value="">なし</option>' + opts);
+    // 選択を保つ。なければ A は歴代最高、B はなし（押し出し相撲は練習相手の CPU）
     if (prevA && hist.some((h) => String(h.generation) === prevA)) this.selA.value = prevA;
     else if (ever) this.selA.value = String(ever.generation);
-    if (prevB && hist.some((h) => String(h.generation) === prevB)) this.selB.value = prevB;
+    if (prevB && [...this.selB.options].some((o) => o.value === prevB) && (duel || !prevB.startsWith('cpu:'))) this.selB.value = prevB;
+    else if (duel) this.selB.value = `cpu:${run.simOptions.sparring || 'mid'}`;
     this.$('#replay-empty').hidden = hist.length > 0;
   }
 
   load(onlyIfChanged = false) {
     const run = this.app.getRun();
-    const key = `${run && run.scarecrow ? 1 : 0}|${run ? run.ga.history.length : 0}|${run ? JSON.stringify(run.simOptions) : ""}|${this.selA.value}|${this.selB.value}|${run ? JSON.stringify(run.creature).length : 0}`;
+    const key = `${run ? run.ga.history.length : 0}|${run ? JSON.stringify(run.simOptions) : ""}|${this.selA.value}|${this.selB.value}|${run ? JSON.stringify(run.creature).length : 0}`;
     if (onlyIfChanged && key === this.lastKey && this.player.sims.length) return;
     this.lastKey = key;
     if (!run || run.ga.history.length === 0) {
@@ -82,13 +87,16 @@ export class ReplayScreen {
     const entries = [];
     const a = byGen(this.selA.value);
     if (a) entries.push({ creature: run.creature, genome: a.bestGenome, options: run.simOptions, label: `A: 第${a.generation}世代`, color: COLOR_A });
-    const b = this.selB.value ? byGen(this.selB.value) : null;
+    const cpuId = this.selB.value.startsWith('cpu:') ? this.selB.value.slice(4) : null;
+    const b = this.selB.value && !cpuId ? byGen(this.selB.value) : null;
     if (objectiveOf(run.simOptions) === 'duel') {
-      // 対決：A と B を戦わせる。B がなしなら かかし（なければ A 自身）
+      // 対決：A と B（CPU かほかの世代）を戦わせる
       if (a) {
-        const sc = b ? null : run.scarecrow;
-        entries[0].options = { ...run.simOptions, opponent: b ? b.bestGenome : sc || a.bestGenome };
-        entries[0].label = `A: 第${a.generation}世代（青） vs ${b ? `B: 第${b.generation}世代` : sc ? 'かかし' : '同じ個体'}（オレンジ）`;
+        const cpu = cpuId ? cpuOpponent(this.kit.cpus, cpuId) : null;
+        entries[0].options = cpu
+          ? { ...run.simOptions, opponent: cpu.genome, oppCreature: cpu.creature, oppStrength: cpu.strength }
+          : { ...run.simOptions, opponent: b ? b.bestGenome : a.bestGenome };
+        entries[0].label = `A: 第${a.generation}世代（青） vs ${cpu ? cpuName(cpuId) : b ? `B: 第${b.generation}世代` : '同じ個体'}（オレンジ）`;
       }
     } else if (b) {
       entries.push({ creature: run.creature, genome: b.bestGenome, options: run.simOptions, label: `B: 第${b.generation}世代`, color: COLOR_B });

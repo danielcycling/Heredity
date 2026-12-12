@@ -278,10 +278,16 @@ export class Simulation {
 }
 
 export function evaluate(creature, genome, options = {}) {
-  // 対決：相手の一覧（opponents）があれば、それぞれと戦った平均
+  // 対決：相手の一覧（opponents）があれば、それぞれと戦った平均。
+  // 相手は遺伝子だけ（同じ体）か { genome, creature, strength }（別の体。CPU など）
   if (options.objective === 'duel' && options.opponents && options.opponents.length) {
-    const results = options.opponents.map((opponent) => new Simulation(creature, genome, { ...options, opponents: null, opponent }).run());
+    const results = options.opponents.map((opponent) => new Simulation(creature, genome, { ...options, opponents: null, ...oppOptions(opponent) }).run());
     return { ...results[0], fitness: results.reduce((a, r) => a + r.fitness, 0) / results.length, matches: results.length };
   }
   return new Simulation(creature, genome, options).run();
+}
+
+/** opponents の 1 件を評価オプションに直す */
+function oppOptions(o) {
+  return Array.isArray(o) ? { opponent: o } : { opponent: o.genome, oppCreature: o.creature, oppStrength: o.strength };
 }

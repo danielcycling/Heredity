@@ -3,7 +3,7 @@
 
 import { OBJECTIVES, unitOf, duelText } from '../objectives.js';
 import { Simulation } from '../physics/simulate.js';
-import { drawBackground, drawCreature, drawArena, makeView, COLORS } from './render.js';
+import { drawBackground, drawCreature, drawArena, makeView, COLORS, mixColor } from './render.js';
 
 export class Player {
   constructor(canvas, opts = {}) {
@@ -116,14 +116,18 @@ export class Player {
     }
     drawArena(ctx, view, main.built);
     for (let i = this.sims.length - 1; i >= 1; i--) drawArena(ctx, view, this.sims[i].built, { statics: false, alpha: 0.4 });
+    // 対決では、どちらの体かわかるように骨にも少し色をつける（コアが枠の中に隠れる体もあるので）
+    const tint = (c) => mixColor(COLORS.bone, c, 0.3);
     this.sims.forEach((sim, i) => {
-      if (sim.built.opp) drawCreature(ctx, view, sim.built.opp, { coreColor: this.entries[i].oppColor || '#e76624' });
+      const c = this.entries[i].oppColor || '#e76624';
+      if (sim.built.opp) drawCreature(ctx, view, sim.built.opp, { coreColor: c, boneColor: tint(c) });
     });
     for (let i = this.sims.length - 1; i >= 0; i--) {
       const e = this.entries[i];
       drawCreature(ctx, view, this.sims[i].built, {
         alpha: i === 0 ? 1 : 0.4,
         coreColor: e.color,
+        boneColor: this.sims[i].built.opp && e.color ? tint(e.color) : undefined,
       });
     }
     // 左上に状態

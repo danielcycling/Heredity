@@ -184,3 +184,5 @@ header .switch:hover { color: var(--text); border-color: #4a535e; }
   #screen-versus .stage { min-height: 0; height: 46vh; }
   .vs-table { font-size: 12px; }
 }
+#goal-sparring label.check { justify-content: flex-start; gap: 6px; }
+.fighter.cpu b { color: var(--accent, #338ced); }

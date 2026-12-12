@@ -11,7 +11,7 @@
 //  - 勝った本数が同じなら延長の 3 本目（間合いを広げ、時間は 1.5 倍）。それでも決まらなければ引き分け
 //    （同じ組み合わせ・同じ立ち位置なら結果は毎回同じなので、3 本目は条件を変える）
 
-import { GENES_PER_JOINT, PHYSICS } from './config.js';
+import { GENES_PER_JOINT, PHYSICS, STRENGTH_RANGE } from './config.js';
 
 export const MATCH_DEFAULTS = { duration: 10, env: 'normal' };
 export const JUDGE_MARGIN = 0.02;
@@ -164,7 +164,8 @@ export function normalizeFighter(raw, { normalize, motorCount, dim }) {
     dim,
     creature,
     genome,
-    strength: Number.isFinite(strength) && strength > 0 ? Math.min(10, strength) : 1,
+    // 筋力は進化で選べる範囲（×0.2〜×3）に収める
+    strength: Number.isFinite(strength) ? Math.min(STRENGTH_RANGE.max, Math.max(STRENGTH_RANGE.min, strength)) : 1,
     objective: typeof raw.objective === 'string' ? raw.objective : 'distance',
     env: typeof raw.env === 'string' ? raw.env : 'normal',
     generation: Number.isFinite(Number(raw.generation)) ? Number(raw.generation) : null,
