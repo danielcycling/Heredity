@@ -60,7 +60,8 @@ export class ReplayScreen {
       .map((h) => `<option value="${h.generation}">第${h.generation}世代（${h.best.toFixed(2)}${u}）${ever && ever.generation === h.generation ? ' ★最高' : ''}</option>`)
       .join('');
     this.selA.innerHTML = opts;
-    this.selB.innerHTML = '<option value="">なし</option>' + opts;
+    const duel = objectiveOf(run && run.simOptions) === 'duel';
+    this.selB.innerHTML = `<option value="">${duel && run.scarecrow ? 'かかし' : 'なし'}</option>` + opts;
     // 選択を保つ。なければ A は歴代最高、B はなし
     if (prevA && hist.some((h) => String(h.generation) === prevA)) this.selA.value = prevA;
     else if (ever) this.selA.value = String(ever.generation);
@@ -70,7 +71,7 @@ export class ReplayScreen {
 
   load(onlyIfChanged = false) {
     const run = this.app.getRun();
-    const key = `${run ? run.ga.history.length : 0}|${run ? JSON.stringify(run.simOptions) : ""}|${this.selA.value}|${this.selB.value}|${run ? JSON.stringify(run.creature).length : 0}`;
+    const key = `${run && run.scarecrow ? 1 : 0}|${run ? run.ga.history.length : 0}|${run ? JSON.stringify(run.simOptions) : ""}|${this.selA.value}|${this.selB.value}|${run ? JSON.stringify(run.creature).length : 0}`;
     if (onlyIfChanged && key === this.lastKey && this.player.sims.length) return;
     this.lastKey = key;
     if (!run || run.ga.history.length === 0) {
@@ -83,10 +84,11 @@ export class ReplayScreen {
     if (a) entries.push({ creature: run.creature, genome: a.bestGenome, options: run.simOptions, label: `A: 第${a.generation}世代`, color: COLOR_A });
     const b = this.selB.value ? byGen(this.selB.value) : null;
     if (objectiveOf(run.simOptions) === 'duel') {
-      // 対決：A と B（なしなら A 自身）を戦わせる
+      // 対決：A と B を戦わせる。B がなしなら かかし（なければ A 自身）
       if (a) {
-        entries[0].options = { ...run.simOptions, opponent: (b || a).bestGenome };
-        entries[0].label = `A: 第${a.generation}世代（青） vs ${b ? `B: 第${b.generation}世代` : '同じ個体'}（オレンジ）`;
+        const sc = b ? null : run.scarecrow;
+        entries[0].options = { ...run.simOptions, opponent: b ? b.bestGenome : sc || a.bestGenome };
+        entries[0].label = `A: 第${a.generation}世代（青） vs ${b ? `B: 第${b.generation}世代` : sc ? 'かかし' : '同じ個体'}（オレンジ）`;
       }
     } else if (b) {
       entries.push({ creature: run.creature, genome: b.bestGenome, options: run.simOptions, label: `B: 第${b.generation}世代`, color: COLOR_B });

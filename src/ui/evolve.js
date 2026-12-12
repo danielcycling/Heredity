@@ -5,7 +5,7 @@ import { OBJECTIVES, GROUPS, objectiveOf, objectivesFor, unitOf } from '../objec
 import { goalDiagram } from './goalDiagram.js';
 import { ENVIRONMENTS, ENV_KEYS, envOf } from '../environments.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
-import { Rng } from '../rng.js';
+import { createScarecrow, pickOpponents } from '../ga/sparring.js';
 import { FitnessChart } from './chart.js';
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -20,22 +20,6 @@ const FIELDS = [
   { k: 'duration', label: '試行時間（秒）', min: 1, max: 60, step: 1, sim: true },
   { k: 'workers', label: 'Worker の数', min: 1, max: 64, step: 1, int: true, worker: true },
 ];
-
-/**
- * 対決の相手を選ぶ（その世代の全個体が同じ相手と戦うので、適応度を比べられる）
- * これまでの最強・前の世代の最強・今の集団からの抽選 で 4 体まで
- */
-export function pickOpponents(ga, count = 4) {
-  const out = [];
-  const add = (g) => {
-    if (g && out.length < count && !out.some((o) => o.every((v, i) => v === g[i]))) out.push(g);
-  };
-  if (ga.bestEver) add(ga.bestEver.bestGenome);
-  if (ga.history.length) add(ga.history[ga.history.length - 1].bestGenome);
-  const rng = new Rng((ga.params.seed ^ (ga.generation * 2654435761)) >>> 0);
-  for (let tries = 0; out.length < count && tries < 50; tries++) add(ga.population[rng.int(ga.population.length)]);
-  return out;
-}
 
 export class EvolveScreen {
   /**
@@ -205,42 +189,65 @@ export class EvolveScreen {
 
   async start() {
     if (this.running) return;
+    // 一時停止しても、計算中の世代は最後まで続く。その間に再開されたら、前のループが終わるのを待つ
+    // （同じ GA を 2 つのループが同時に進めないように、ループごとに番号を持たせる）
+    this.running = true;
+    const token = this.token = (this.token || 0) + 1;
+    this.refresh();
+    if (this.loopBusy) await this.loopBusy;
+    if (this.token !== token) return; // 待っている間に一時停止・リセットされた
     let run = this.app.getRun();
     if (!run || this.isStale()) run = this.newRun();
-    if (!run) return;
-    this.running = true;
+    if (!run) {
+      this.running = false;
+      this.refresh();
+      return;
+    }
     this.showMessage('');
     this.refresh();
     const pool = this.ensurePool();
-    try {
-      while (this.running) {
-        const t0 = performance.now();
-        const options = objectiveOf(run.simOptions) === 'duel'
-          ? { ...run.simOptions, opponents: pickOpponents(run.ga) }
-          : run.simOptions;
-        await run.ga.step((pop) => pool.evaluateAll(run.creature, pop, options));
-        this.lastGenMs = performance.now() - t0;
-        if (this.app.getRun() !== run) break; // 途中でリセットされた
-        if (run.ga.generation % 5 === 0) this.app.saveRun();
-        this.refresh();
-        await new Promise((r) => setTimeout(r, 0));
+    const duel = objectiveOf(run.simOptions) === 'duel';
+    const loop = (async () => {
+      try {
+        // 押し出し相撲：毎世代の相手に加える「かかし」を用意する（最初に 1 回だけ）
+        if (duel && !run.scarecrow) {
+          this.showMessage('練習相手のかかしを用意しています…');
+          run.scarecrow = await createScarecrow(run.ga.motorCount, run.ga.params.seed,
+            (genomes, opponent) => pool.evaluateAll(run.creature, genomes, { ...run.simOptions, opponent }));
+          this.showMessage('');
+        }
+        while (this.token === token) {
+          const t0 = performance.now();
+          const options = duel ? { ...run.simOptions, opponents: pickOpponents(run.ga, run.scarecrow) } : run.simOptions;
+          await run.ga.step((pop) => pool.evaluateAll(run.creature, pop, options));
+          this.lastGenMs = performance.now() - t0;
+          if (this.app.getRun() !== run) break; // 途中でリセットされた
+          if (run.ga.generation % 5 === 0) this.app.saveRun();
+          this.refresh();
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      } catch (err) {
+        console.error(err);
+        this.showMessage('評価中にエラーが起きました：' + err.message, true);
       }
-    } catch (err) {
-      console.error(err);
-      this.showMessage('評価中にエラーが起きました：' + err.message, true);
-    }
-    this.running = false;
+    })();
+    this.loopBusy = loop;
+    await loop;
+    if (this.loopBusy === loop) this.loopBusy = null;
+    if (this.token === token) this.running = false;
     this.app.saveRun();
     this.refresh();
   }
 
   pause() {
     this.running = false;
+    this.token = (this.token || 0) + 1;
     this.refresh();
   }
 
   reset() {
     this.running = false;
+    this.token = (this.token || 0) + 1;
     this.app.setRun(null);
     this.syncedRun = null;
     this.app.saveRun();
@@ -284,10 +291,17 @@ export class EvolveScreen {
     this.$('#evo-stale').hidden = !this.isStale();
     this.chart.setData(hist, u);
 
-    // プレビュー：これまでの最優秀が更新されたら差し替える
+    // プレビュー：これまでの最優秀が更新されたら差し替える（押し出し相撲は、かかしと戦うところ）
     if (ever && ever.generation !== this.previewGen && this.root.classList.contains('active')) {
       this.previewGen = ever.generation;
-      this.player.load([{ creature: run.creature, genome: ever.bestGenome, options: run.simOptions, label: `第${ever.generation}世代の最優秀`, color: '#338ced' }]);
+      const sc = objectiveOf(run.simOptions) === 'duel' ? run.scarecrow : null;
+      this.player.load([{
+        creature: run.creature,
+        genome: ever.bestGenome,
+        options: sc ? { ...run.simOptions, opponent: sc } : run.simOptions,
+        label: `第${ever.generation}世代の最優秀${sc ? ' vs かかし' : ''}`,
+        color: '#338ced',
+      }]);
       this.player.play();
     }
     this.renderTable(hist);

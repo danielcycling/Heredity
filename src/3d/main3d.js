@@ -7,6 +7,7 @@ import { VersusScreen } from '../ui/versus.js';
 import { SAMPLES3D, getSample3d } from './samples3d.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
 import { cleanSimOptions } from '../simOptions.js';
+import { cleanScarecrow } from '../ga/sparring.js';
 import { EvalPool } from '../worker/pool.js';
 import { createStorage } from '../storage.js';
 import { motorJoints, emptyCreature3d, sameBody, validate3d, normalize3d } from './creature3d.js';
@@ -23,13 +24,15 @@ const state = {
 try {
   const saved = storage.loadRun();
   if (saved && saved.ga) {
-    state.run = { creature: saved.creature, simOptions: cleanSimOptions(saved.simOptions, '3d'), ga: GeneticAlgorithm.fromJSON(saved.ga) };
+    const ga = GeneticAlgorithm.fromJSON(saved.ga);
+    state.run = { creature: saved.creature, simOptions: cleanSimOptions(saved.simOptions, '3d'), ga, scarecrow: cleanScarecrow(saved.scarecrow, ga.motorCount) };
   }
 } catch (err) {
   console.warn('進化の記録を読み込めませんでした', err);
 }
 
 const app = {
+  toast: (t) => toast(t),
   getCreature: () => state.creature,
   getRun: () => state.run,
   setRun(run) {
@@ -37,10 +40,10 @@ const app = {
   },
   saveRun() {
     const r = state.run;
-    const ok = storage.saveRun(r ? { creature: r.creature, simOptions: r.simOptions, ga: r.ga.toJSON() } : null);
+    const ok = storage.saveRun(r ? { creature: r.creature, simOptions: r.simOptions, scarecrow: r.scarecrow || null, ga: r.ga.toJSON() } : null);
     if (!ok && r) {
       const ga = r.ga.toJSON();
-      storage.saveRun({ creature: r.creature, simOptions: r.simOptions, ga: { ...ga, history: ga.history.slice(-500) } });
+      storage.saveRun({ creature: r.creature, simOptions: r.simOptions, scarecrow: r.scarecrow || null, ga: { ...ga, history: ga.history.slice(-500) } });
     }
   },
 };

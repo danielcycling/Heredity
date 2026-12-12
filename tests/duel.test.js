@@ -8,7 +8,7 @@ import { motorJoints as motorJoints3d } from '../src/3d/creature3d.js';
 import { initPhysics, Simulation3D, evaluate3dSync } from '../src/3d/physics3d.js';
 import { GeneticAlgorithm, randomGenome } from '../src/ga/ga.js';
 import { Rng } from '../src/rng.js';
-import { pickOpponents } from '../src/ui/evolve.js';
+import { SPARRING, scarecrowCandidates, stillGenome, createScarecrow, pickOpponents, cleanScarecrow } from '../src/ga/sparring.js';
 
 before(async () => {
   await initPhysics();
@@ -97,15 +97,40 @@ test('相手の一覧と戦った平均が適応度（2D・3D）', () => {
   assert.ok(Math.abs(a3.fitness - (e3[0] + e3[1]) / 2) < 1e-9);
 });
 
-test('対決の相手選び：重複なし・最強を含む・同じ状態なら同じ相手', async () => {
+test('かかし：大きく動く候補のうち、動かない体を一番押せたものを選ぶ', async () => {
+  const n = motorJoints(q).length;
+  const cands = scarecrowCandidates(n, 5);
+  assert.equal(cands.length, SPARRING.candidates);
+  for (const g of cands) for (let i = 0; i < g.length; i += 3) assert.ok(g[i] >= SPARRING.minAmplitude && g[i] <= 1);
+  assert.deepEqual(scarecrowCandidates(n, 5), cands); // 同じシードなら同じ
+  const sc = await createScarecrow(n, 5, async (gs, opp) => {
+    assert.deepEqual(opp, stillGenome(n));
+    return gs.map((_, k) => (k === 7 ? 3 : 0));
+  });
+  assert.deepEqual(sc, cands[7]);
+  assert.equal(cleanScarecrow(sc, n), sc);
+  assert.equal(cleanScarecrow([1, 2], n), null);
+  assert.equal(cleanScarecrow(null, n), null);
+});
+
+test('かかしは動かない相手を押せる（実際の物理で）', async () => {
+  const n = motorJoints(q).length;
+  const sc = await createScarecrow(n, 1, async (gs, opponent) => gs.map((g) => evaluate(q, g, { objective: 'duel', opponent }).fitness));
+  assert.ok(evaluate(q, sc, { objective: 'duel', opponent: stillGenome(n) }).fitness > 0);
+});
+
+test('対決の相手選び：かかし＋集団から 3 体、重複なし・最強を含む・同じ状態なら同じ相手', async () => {
   const n = motorJoints(q).length;
   const ga = new GeneticAlgorithm(n, { populationSize: 10, seed: 5 });
-  const first = pickOpponents(ga);
-  assert.equal(first.length, 4);
-  assert.deepEqual(pickOpponents(ga), first);
+  const sc = scarecrowCandidates(n, 1)[0];
+  const first = pickOpponents(ga, sc);
+  assert.equal(first.length, 1 + SPARRING.rivals);
+  assert.deepEqual(first[0], sc);
+  assert.deepEqual(pickOpponents(ga, sc), first);
+  assert.equal(pickOpponents(ga).length, SPARRING.rivals); // かかしなし
   await ga.step(async (pop) => pop.map((_, i) => i));
-  const next = pickOpponents(ga);
-  assert.deepEqual(next[0], ga.bestEver.bestGenome);
+  const next = pickOpponents(ga, sc);
+  assert.deepEqual(next[1], ga.bestEver.bestGenome);
   for (let i = 0; i < next.length; i++) for (let j = i + 1; j < next.length; j++) assert.notDeepEqual(next[i], next[j]);
 });
 
