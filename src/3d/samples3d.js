@@ -141,11 +141,170 @@ function human() {
   return finish();
 }
 
+/** ヘビ：地面をはう 5 節の胴と、少し持ち上げた軽い頭（コア）。節の関節は 横（y 軸）と縦（z 軸）に交互に曲がる。腹に左右のうろこ */
+function snake() {
+  const { c, node, bone, set, finish } = builder('ヘビ');
+  const xs = [-0.75, -0.55, -0.35, -0.15, 0.05, 0.25];
+  xs.forEach((x, i) => node('s' + i, x, 0.04, 0));
+  node('s6', 0.38, 0.14, 0);
+  node('s7', 0.52, 0.16, 0);
+  const segs = [];
+  for (let i = 0; i < 5; i++) segs.push(bone('s' + i, 's' + (i + 1), 0.07));
+  const neck = bone('s5', 's6', 0.06);
+  const head = bone('s6', 's7', 0.08);
+  c.bones[c.bones.length - 1].density = 0.4;
+  c.bones[c.bones.length - 2].density = 0.6;
+  // 腹の左右のうろこ（細い体が横に転がって頭が地面に着かないように）
+  for (const i of [1, 3, 5]) {
+    node('w' + i, xs[i] - 0.02, 0.03, 0.11);
+    const scale = bone('s' + i, 'w' + i, 0.04);
+    set(segs[i - 1], scale, RIGID);
+  }
+  c.core = head;
+  for (let i = 1; i < segs.length; i++) set(segs[i - 1], segs[i], { motor: true, axis: i % 2 ? 'y' : 'z', lower: -40, upper: 40 });
+  set(segs[segs.length - 1], neck, { motor: true, axis: 'y', lower: -30, upper: 30 });
+  set(neck, head, { motor: true, axis: 'z', lower: -25, upper: 25 });
+  return finish();
+}
+
+/** カンガルー：前に傾いた胴（コア）、太い後ろ脚（ももは前へ、すねは後ろへ）、長い足、少し浮かせたしっぽ、短い腕 */
+function kangaroo() {
+  const { c, node, bone, set, finish } = builder('カンガルー');
+  node('hip', 0, 0.45, 0);
+  node('sh', 0.2, 0.78, 0);
+  node('head', 0.32, 0.86, 0);
+  node('tail', -0.42, 0.14, 0);
+  node('hipS', 0, 0.45, 0.1);
+  node('knee', 0.16, 0.26, 0.11);
+  node('ankle', -0.08, 0.05, 0.11);
+  node('toe', 0.22, 0.04, 0.11);
+  node('shS', 0.2, 0.76, 0.11);
+  node('hand', 0.3, 0.56, 0.12);
+  const body = bone('hip', 'sh', 0.14);
+  const head = bone('sh', 'head', 0.12);
+  const tail = bone('hip', 'tail', 0.07);
+  const pelvis = bone('hip', 'hipS', 0.08);
+  const thigh = bone('hipS', 'knee', 0.09);
+  const shin = bone('knee', 'ankle', 0.06);
+  const foot = bone('ankle', 'toe', 0.06);
+  const collar = bone('sh', 'shS', 0.05);
+  const arm = bone('shS', 'hand', 0.04);
+  c.core = body;
+  set(body, head, RIGID);
+  set(body, pelvis, RIGID);
+  set(body, collar, RIGID);
+  set(body, tail, { motor: true, axis: 'z', lower: -40, upper: 40 });
+  set(pelvis, thigh, { motor: true, axis: 'z', lower: -50, upper: 50 });
+  set(thigh, shin, { motor: true, axis: 'z', lower: -50, upper: 50 });
+  set(shin, foot, { motor: true, axis: 'z', lower: -40, upper: 40 });
+  set(collar, arm, { motor: true, axis: 'z', lower: -40, upper: 40 });
+  return finish();
+}
+
+/** ダチョウ：小さな胴（コア）、長い 2 本の脚（足はかかと＋つま先）、長い首 */
+function ostrich() {
+  const { c, node, bone, set, finish } = builder('ダチョウ');
+  node('tail', -0.22, 0.86, 0);
+  node('hip', 0, 0.86, 0);
+  node('chest', 0.16, 0.88, 0);
+  node('nb', 0.26, 1.38, 0);
+  node('beak', 0.4, 1.38, 0);
+  node('hipS', 0, 0.86, 0.11);
+  node('knee', 0.1, 0.5, 0.12);
+  node('ankle', 0, 0.05, 0.12);
+  node('toe', 0.17, 0.05, 0.12);
+  node('heel', -0.1, 0.05, 0.12);
+  const body = bone('tail', 'hip', 0.18);
+  const body2 = bone('hip', 'chest', 0.18);
+  const neck = bone('chest', 'nb', 0.06);
+  const head = bone('nb', 'beak', 0.07);
+  const pelvis = bone('hip', 'hipS', 0.08);
+  const thigh = bone('hipS', 'knee', 0.09);
+  const shin = bone('knee', 'ankle', 0.06);
+  const foot = bone('ankle', 'toe', 0.05);
+  const heel = bone('ankle', 'heel', 0.05);
+  c.core = body;
+  set(body, body2, RIGID);
+  set(body, pelvis, RIGID);
+  set(body2, neck, { motor: true, axis: 'z', lower: -25, upper: 25 });
+  set(neck, head, RIGID);
+  set(pelvis, thigh, { motor: true, axis: 'z', lower: -45, upper: 45 });
+  set(thigh, shin, { motor: true, axis: 'z', lower: -45, upper: 45 });
+  set(shin, foot, { motor: true, axis: 'z', lower: -30, upper: 30 });
+  set(shin, heel, RIGID);
+  return finish();
+}
+
+/** 車輪もどき：左右 2 つの八角形の輪を、真ん中の重い軸（コア）と 4 本ずつのスポークでつなぐ。軸とスポークの関節（1 本はモーター）で輪を回し、斜めの 4 か所の関節で輪の形を変えて転がる */
+function wheel() {
+  const { c, node, bone, set, finish } = builder('車輪もどき');
+  const R = 0.35;
+  const cy = R + 0.04;
+  node('c0', 0, cy, 0);
+  node('c1', 0, cy, 0.12);
+  for (let i = 0; i < 8; i++) node('r' + i, R * Math.cos((Math.PI / 4) * i), cy + R * Math.sin((Math.PI / 4) * i), 0.2);
+  const hub = bone('c0', 'c1', 0.08);
+  const spokes = {};
+  for (const i of [0, 2, 4, 6]) spokes[i] = bone('c1', 'r' + i, 0.04);
+  const rim = [];
+  for (let i = 0; i < 8; i++) rim.push(bone('r' + i, 'r' + ((i + 1) % 8), 0.06));
+  c.core = hub;
+  c.bones.find((b) => b.id === hub).density = 5; // 重い軸を振り子のように振って転がる
+  for (const i of [0, 2, 4, 6]) {
+    // 輪は軸のまわりに回れる。1 本だけモーター（輪と軸の角度を変える）
+    set(hub, spokes[i], i === 0 ? { motor: true, axis: 'z', lower: -60, upper: 60 } : { motor: false, axis: 'z', lower: -60, upper: 60 });
+    set(spokes[i], rim[i], RIGID);
+    set(spokes[i], rim[(i + 7) % 8], { motor: false, axis: 'z', lower: -30, upper: 30 });
+  }
+  for (const i of [1, 3, 5, 7]) set(rim[i - 1], rim[i], { motor: true, axis: 'z', lower: -35, upper: 35 });
+  const out = finish();
+  // 軸の左右の半分（左右対称コピーでできる）をつなぐ関節は固定
+  const c0 = out.nodes.find((n) => Math.abs(n.x) < 1e-9 && Math.abs(n.z) < 1e-9);
+  for (const j of out.joints) if (j.node === c0.id) Object.assign(j, RIGID);
+  return out;
+}
+
+/** カエル：前に上がった胴（コア）、たたんだ大きな後ろ脚、短い前脚 */
+function frog() {
+  const { c, node, bone, set, finish } = builder('カエル');
+  node('rear', -0.15, 0.18, 0);
+  node('front', 0.12, 0.27, 0);
+  node('head', 0.24, 0.28, 0);
+  node('hipS', -0.15, 0.18, 0.11);
+  node('knee', 0.02, 0.1, 0.21);
+  node('ankle', -0.18, 0.04, 0.19);
+  node('toe', -0.02, 0.03, 0.19);
+  node('shS', 0.12, 0.27, 0.11);
+  node('hand', 0.16, 0.03, 0.14);
+  const body = bone('rear', 'front', 0.14);
+  const head = bone('front', 'head', 0.12);
+  const pelvis = bone('rear', 'hipS', 0.06);
+  const thigh = bone('hipS', 'knee', 0.07);
+  const shin = bone('knee', 'ankle', 0.05);
+  const foot = bone('ankle', 'toe', 0.05);
+  const collar = bone('front', 'shS', 0.05);
+  const arm = bone('shS', 'hand', 0.04);
+  c.core = body;
+  set(body, head, RIGID);
+  set(body, pelvis, RIGID);
+  set(body, collar, RIGID);
+  set(pelvis, thigh, { motor: true, axis: 'z', lower: -50, upper: 50 });
+  set(thigh, shin, { motor: true, axis: 'z', lower: -50, upper: 50 });
+  set(shin, foot, { motor: true, axis: 'z', lower: -40, upper: 40 });
+  set(collar, arm, { motor: true, axis: 'z', lower: -40, upper: 40 });
+  return finish();
+}
+
 export const SAMPLES3D = [
   legged('四つ足', [-0.3, 0.3]),
   legged('六本足', [-0.35, 0, 0.35], { height: 0.35, halfWidth: 0.14 }),
   inchworm(),
   human(),
+  snake(),
+  kangaroo(),
+  ostrich(),
+  wheel(),
+  frog(),
 ];
 
 export function getSample3d(i = 0) {
