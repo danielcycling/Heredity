@@ -9,7 +9,7 @@
 import { OBJECTIVES, unitOf } from '../objectives.js';
 import { ENVIRONMENTS, ENV_KEYS } from '../environments.js';
 import { defaultWorkerCount } from '../config.js';
-import { cpuFighters } from '../cpu.js';
+import { cpuFighters, cpuShapes, levelLabel } from '../cpu.js';
 import { playMatches, roundRobinPairs, standings, boutJob, normalizeFighter, HOW_LABEL, MATCH_DEFAULTS, EXTRA } from '../match.js';
 
 const BLUE = '#338ced';
@@ -202,15 +202,19 @@ export class VersusScreen {
     const box = this.$('#vs-roster');
     const note = names.some((n) => !all[n].builtin) ? ''
       : '<p class="muted">自分の選手は「今の進化の最高を登録」か「選手ファイルを読み込む」で登録できます。「③ 観る」からも、選んだ世代を登録できます。</p>';
-    box.innerHTML = note + names.map((n) => {
-      const f = all[n];
-      if (f.builtin) {
-        return `<div class="fighter cpu">
-        <label class="check"><input type="checkbox" data-enter="${esc(n)}" ${this.entered.has(n) ? 'checked' : ''}> <b>${esc(n)}</b></label>
-        <span class="muted small">組み込みの CPU・${esc(f.creature.name)}・筋力 ×${Number(f.strength).toFixed(2)}・モーター ${this.kit.motorCount(f.creature)}・体重 <span data-mass="${esc(n)}">…</span></span>
-        <span class="fighter-btns"><button data-act="export" data-name="${esc(n)}">書き出し</button></span>
+    // CPU は形ごとに 1 行。強さごとのチェックで出場させる
+    const cpuRows = cpuShapes(this.kit.cpus).map((sh) => {
+      const fs = sh.levels.map((l) => all[cpuFighters(this.kit.cpus).find((f) => f.shape === sh.id && f.level === l).name]).filter(Boolean);
+      if (!fs.length) return '';
+      const st = [...new Set(fs.map((f) => `×${Number(f.strength).toFixed(2)}`))].join('・');
+      return `<div class="fighter cpu">
+        <b>CPU ${esc(sh.name)}</b>
+        <span class="cpu-levels">${fs.map((f) => `<label class="check"><input type="checkbox" data-enter="${esc(f.name)}" ${this.entered.has(f.name) ? 'checked' : ''}> ${levelLabel(f.level)}</label>`).join('')}</span>
+        <span class="muted small">組み込みの CPU・筋力 ${st}・モーター ${this.kit.motorCount(fs[0].creature)}・体重 <span data-mass="${esc(fs[0].name)}">…</span></span>
       </div>`;
-      }
+    }).join('');
+    box.innerHTML = cpuRows + note + names.filter((n) => !all[n].builtin).map((n) => {
+      const f = all[n];
       const o = OBJECTIVES[f.objective];
       const env = ENVIRONMENTS[f.env];
       const info = [
@@ -232,6 +236,7 @@ export class VersusScreen {
       </div>`;
     }).join('');
     for (const n of names) {
+      if (!box.querySelector(`[data-mass="${CSS.escape(n)}"]`)) continue;
       Promise.resolve(this.massOf(all[n])).then((m) => {
         const el = [...box.querySelectorAll('[data-mass]')].find((x) => x.dataset.mass === n);
         if (el) el.textContent = `${m.toFixed(m < 10 ? 2 : 1)} kg`;

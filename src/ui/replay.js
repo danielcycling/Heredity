@@ -2,7 +2,7 @@
 
 import { objectiveOf, unitOf } from '../objectives.js';
 import { fighterFromRun } from './versus.js';
-import { CPU_LEVELS, cpuName, cpuOpponent } from '../cpu.js';
+import { cpuShapes, parseCpuId, levelLabel, cpuName, cpuOpponent } from '../cpu.js';
 
 const COLOR_A = '#338ced';
 const COLOR_B = '#e76624';
@@ -64,13 +64,13 @@ export class ReplayScreen {
     this.selA.innerHTML = opts;
     const duel = objectiveOf(run && run.simOptions) === 'duel';
     // 押し出し相撲：B は CPU か、ほかの世代（「なし」は使わない）
-    const cpuOpts = duel ? `<optgroup label="CPU">${CPU_LEVELS.map((l) => `<option value="cpu:${l.id}">${cpuName(l.id)}</option>`).join('')}</optgroup>` : '';
+    const cpuOpts = duel ? cpuShapes(this.kit.cpus).map((sh) => `<optgroup label="CPU ${sh.name}">${sh.levels.map((l) => `<option value="cpu:${sh.id}:${l}">CPU ${sh.name}（${levelLabel(l)}）</option>`).join('')}</optgroup>`).join('') : '';
     this.selB.innerHTML = (duel ? cpuOpts + `<optgroup label="世代">${opts}</optgroup>` : '<option value="">なし</option>' + opts);
     // 選択を保つ。なければ A は歴代最高、B はなし（押し出し相撲は練習相手の CPU）
     if (prevA && hist.some((h) => String(h.generation) === prevA)) this.selA.value = prevA;
     else if (ever) this.selA.value = String(ever.generation);
     if (prevB && [...this.selB.options].some((o) => o.value === prevB) && (duel || !prevB.startsWith('cpu:'))) this.selB.value = prevB;
-    else if (duel) this.selB.value = `cpu:${run.simOptions.sparring || 'mid'}`;
+    else if (duel) { const p = parseCpuId(this.kit.cpus, run.simOptions.sparring); this.selB.value = `cpu:${p.shape}:${p.level}`; }
     this.$('#replay-empty').hidden = hist.length > 0;
   }
 
@@ -96,7 +96,7 @@ export class ReplayScreen {
         entries[0].options = cpu
           ? { ...run.simOptions, opponent: cpu.genome, oppCreature: cpu.creature, oppStrength: cpu.strength }
           : { ...run.simOptions, opponent: b ? b.bestGenome : a.bestGenome };
-        entries[0].label = `A: 第${a.generation}世代（青） vs ${cpu ? cpuName(cpuId) : b ? `B: 第${b.generation}世代` : '同じ個体'}（オレンジ）`;
+        entries[0].label = `A: 第${a.generation}世代（青） vs ${cpu ? cpuName(this.kit.cpus, cpuId) : b ? `B: 第${b.generation}世代` : '同じ個体'}（オレンジ）`;
       }
     } else if (b) {
       entries.push({ creature: run.creature, genome: b.bestGenome, options: run.simOptions, label: `B: 第${b.generation}世代`, color: COLOR_B });
