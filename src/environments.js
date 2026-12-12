@@ -3,6 +3,7 @@
 //   drag   : 流れに引きずられる強さ(1/s)。毎ステップ 体重 × drag ×（流れの速さ − 速度）の力がかかる
 //   flow   : 流れの速さ(m/s、x 方向。前が +)
 //   angularDrag: 回転の減衰(1/s)
+//   friction: 地面（と地形）と体の間の摩擦の倍率（氷の上は 0.06 倍）
 
 export const ENVIRONMENTS = {
   normal: { label: '通常', help: '' },
@@ -11,6 +12,7 @@ export const ENVIRONMENTS = {
   water: { label: '水中', gravity: 0.3, drag: 2, angularDrag: 2, help: '浮力で重力が 0.3 倍、水の抵抗で速く動くほどブレーキがかかる。' },
   headwind: { label: '向かい風', drag: 0.4, flow: -3, help: '前から秒速 3m の風（止まっていると体重の約 1 割の力で後ろへ押される）。' },
   tailwind: { label: '追い風', drag: 0.4, flow: 3, help: '後ろから秒速 3m の風。' },
+  ice: { label: '氷の上', friction: 0.06, help: '地面がつるつる（摩擦が 0.06 倍）。足をかけて押しても滑りやすい。' },
 };
 
 export const ENV_KEYS = Object.keys(ENVIRONMENTS);
@@ -20,5 +22,5 @@ export const DEFAULT_ENV = 'normal';
 export function envOf(options) {
   const key = options && ENVIRONMENTS[options.env] ? options.env : DEFAULT_ENV;
   const e = ENVIRONMENTS[key];
-  return { key, gravity: e.gravity ?? 1, drag: e.drag ?? 0, flow: e.flow ?? 0, angularDrag: e.angularDrag ?? 0 };
+  return { key, gravity: e.gravity ?? 1, drag: e.drag ?? 0, flow: e.flow ?? 0, angularDrag: e.angularDrag ?? 0, friction: e.friction ?? 1 };
 }

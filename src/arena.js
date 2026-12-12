@@ -138,6 +138,9 @@ function ramp(points, thick) {
 
 const empty = () => ({ terrain: [], fixtures: [], props: [] });
 
+/** 揺れる床の板の、時刻 t（秒）での傾き */
+export const swingAngle = (s, t) => s.amp * Math.sin((2 * Math.PI * t) / s.period + s.phase);
+
 /**
  * 目標に合わせた配置。何も置かない目標なら null
  * size: measure() の結果（地面に置いたときの座標で測る）。dim: '2d' | '3d'
@@ -191,6 +194,21 @@ export function arenaFor(objective, size, dim = '2d') {
       pts.push({ x: p.x + len * Math.cos(r), y: p.y + len * Math.sin(r) });
     }
     a.terrain = ramp(pts.slice(1), Math.max(0.5, H));
+    return a;
+  }
+  if (objective === 'tilt') {
+    // 板ごとにシーソーのように揺れる床。板は地面に埋め込まれていて、先へ行くほど大きく揺れる
+    const a = empty();
+    const w = Math.max(0.8, L);
+    const h = Math.max(0.1, 0.3 * H);
+    for (let i = 0; i < 30; i++) {
+      const deg = Math.min(25, 8 + 1.5 * i);
+      a.swings = a.swings || [];
+      a.swings.push({
+        x: ahead + w * (i + 0.5), y: -h / 2, w: w * 0.98, h, d: DEPTH,
+        amp: (deg * Math.PI) / 180, period: 3, phase: i * 1.3,
+      });
+    }
     return a;
   }
   if (objective === 'bumpy') {
@@ -340,16 +358,17 @@ export function arenaFor(objective, size, dim = '2d') {
     }
     return { ...empty(), props };
   }
-  if (objective === 'carry' && size.core) {
-    // コアの上に荷物を乗せる。落とさずに進む
+  if ((objective === 'carry' || objective === 'carry2') && size.core) {
+    // コアの上に荷物を乗せる（2 段はその上にもう 1 つ）。落とさずに進む
     const c = size.core;
     const s = Math.max(0.06, Math.min(0.6 * c.length, 0.5 * H));
     const d = Math.max(0.1, Math.min(s, 2 * c.width + 0.1));
-    return {
-      ...empty(),
-      props: [{ kind: 'box', x: c.x, y: c.top + s * 0.3 + 0.005, z: c.z, w: s, h: s * 0.6, d, density: 1, massRatio: 0.15 }],
-      dropOnGround: true,
-    };
+    const props = [{ kind: 'box', x: c.x, y: c.top + s * 0.3 + 0.005, z: c.z, w: s, h: s * 0.6, d, density: 1, massRatio: 0.15 }];
+    if (objective === 'carry2') {
+      const s2 = 0.75 * s;
+      props.push({ kind: 'box', x: c.x, y: c.top + s * 0.6 + 0.01 + s2 * 0.3, z: c.z, w: s2, h: s2 * 0.6, d: 0.75 * d, density: 1, massRatio: 0.08 });
+    }
+    return { ...empty(), props, dropOnGround: true };
   }
   return null;
 }

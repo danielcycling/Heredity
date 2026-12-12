@@ -58,6 +58,11 @@ export function goalDiagram(objective) {
       if (t.x - t.w / 2 > VIEW.x1 + 2 || t.x + t.w / 2 < VIEW.x0 - 2) continue;
       parts.push(rect(t, C.ground, `stroke="${C.line}" stroke-width="0.03"`));
     }
+    // 揺れる床：傾けた姿で描く（板ごとに向きが違う）
+    for (const t of arena.swings || []) {
+      if (t.x - t.w / 2 > VIEW.x1 + 2) continue;
+      parts.push(rect({ ...t, angle: t.amp * Math.sin(t.phase) * 2 }, C.ground, `stroke="${C.line}" stroke-width="0.03"`));
+    }
     for (const o of arena.fixtures) parts.push(rect(o, C.fixture, `stroke="${C.leg}" stroke-width="0.03"${o.glass ? ' opacity="0.7"' : ''}`));
     for (const p of arena.props) {
       parts.push(p.kind === 'ball'
@@ -88,6 +93,10 @@ export function goalDiagram(objective) {
   switch (objective) {
     case 'roam': parts.push(arrow(0, y, 1.6, y), arrow(0, y, -0.9, y)); break;
     case 'jump': parts.push(arrow(0, base + 1, 0, base + 2.2)); break;
+    case 'longjump': {
+      parts.push(`<path d="M 0.8 ${f(base + 1.1)} Q 2 ${f(base + 2.3)} 3.2 ${f(base + 1.1)}" fill="none" stroke="${C.arrow}" stroke-width="0.05"/>`, arrow(3.1, base + 1.25, 3.2, base + 1.1));
+      break;
+    }
     case 'stand': parts.push(arrow(0.8, base + 0.2, 0.8, base + 1.6)); break;
     case 'topple': parts.push(arrow(arena.props[0].x, arena.props[0].y + 0.5, arena.props[0].x + 0.6, 0.25)); break;
     case 'duel': parts.push(arrow(-0.2, 1.1, 1.6, 1.1)); break;
@@ -111,7 +120,7 @@ export function goalDiagram(objective) {
       parts.push(arrow(b.x, b.y + b.r + 0.1, b.x + 0.2, b.y + 1.8));
       break;
     }
-    case 'sumo': case 'carry': {
+    case 'sumo': case 'carry': case 'carry2': {
       const b = arena.props[0];
       parts.push(arrow(b.x, b.y + b.h / 2 + 0.25, b.x + 1.6, b.y + b.h / 2 + 0.25));
       break;

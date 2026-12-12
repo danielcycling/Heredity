@@ -3,7 +3,7 @@
 import { PHYSICS, SIM_DEFAULTS, GENES_PER_JOINT } from '../config.js';
 import { buildWorld, buildDuel, buildFootball, buildRace, restore } from './build.js';
 import { ScoreTracker, DUEL_FOLLOW, VERSUS } from '../objectives.js';
-import { segmentDistance, RACE_DISTANCE } from '../arena.js';
+import { segmentDistance, RACE_DISTANCE, swingAngle } from '../arena.js';
 
 /**
  * 遺伝子から各モーターの目標角度を計算する。
@@ -105,6 +105,7 @@ export class Simulation {
     }
     if (this.two) this.driveMotors(this.built.opp.motors, this.oppGenes, t);
     this.applyMedium();
+    this.moveSwings();
     world.step(PHYSICS.dt, PHYSICS.velocityIterations, PHYSICS.positionIterations);
     this.stepCount++;
     if (this.trackWork) {
@@ -213,6 +214,7 @@ export class Simulation {
     const { props, bones, core } = this.built;
     const a = core.getAngle();
     const base = { heading: a, upright: -Math.cos(a - this.coreAngle0), work: this.work, eref: this.eref };
+    if (this.tracker.objective === 'longjump') base.air = !this.bodyOnGround();
     if (this.duel) {
       const b = this.centerOfMass(this.built.opp.bones);
       const me = this.centerOfMass();
@@ -262,18 +264,41 @@ export class Simulation {
     return this.fastSteps >= PHYSICS.explodeSteps;
   }
 
+  /** 揺れる床の板を、次のステップの終わりに目標の傾きになる角速度で回す */
+  moveSwings() {
+    const t1 = (this.stepCount + 1) * PHYSICS.dt;
+    for (const s of this.built.swings || []) {
+      s.body.setAngularVelocity((swingAngle(s, t1) - s.body.getAngle()) / PHYSICS.dt);
+    }
+  }
+
+  /** 置いた物のどれかが地面に着いたか（荷物運び） */
   propOnGround() {
-    const { props, ground } = this.built;
-    for (let ce = props[0].body.getContactList(); ce; ce = ce.next) {
-      if (ce.other === ground && ce.contact.isTouching()) return true;
+    const { props, groundBodies } = this.built;
+    for (const p of props) {
+      for (let ce = p.body.getContactList(); ce; ce = ce.next) {
+        if (groundBodies.has(ce.other) && ce.contact.isTouching()) return true;
+      }
+    }
+    return false;
+  }
+
+  /** 体のどこかが地面（地形を含む）に触れているか（幅跳び） */
+  bodyOnGround() {
+    const { bones, groundBodies } = this.built;
+    for (const b of bones) {
+      for (let ce = b.body.getContactList(); ce; ce = ce.next) {
+        if (groundBodies.has(ce.other) && ce.contact.isTouching()) return true;
+      }
     }
     return false;
   }
 
   coreTouchesGround(built = this.built) {
-    const { core, ground } = built;
+    const { core } = built;
+    const groundBodies = built.groundBodies || this.built.groundBodies;
     for (let ce = core.getContactList(); ce; ce = ce.next) {
-      if (ce.other === ground && ce.contact.isTouching()) return true;
+      if (groundBodies.has(ce.other) && ce.contact.isTouching()) return true;
     }
     return false;
   }

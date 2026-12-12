@@ -176,6 +176,10 @@ export function drawArena(ctx, view, built, opts = {}) {
       ctx.restore();
     };
     for (const t of built.arena.terrain) rect(t, COLORS.ground, COLORS.groundLine);
+    for (const s of built.swings || []) {
+      const p = s.body.getPosition();
+      rect({ ...s, x: p.x, y: p.y, angle: s.body.getAngle() }, COLORS.ground, COLORS.groundLine);
+    }
     for (const f of built.fixtures) rect(f, COLORS.fixture);
     // 旗（目標地点）
     // サッカーのゴール（線を越えたら得点。奥に網）

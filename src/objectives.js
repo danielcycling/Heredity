@@ -111,6 +111,13 @@ export const OBJECTIVES = {
     arena: true,
     help: '高台のコースに、だんだん広くなる溝が並ぶ。前へ進んだ距離。溝に落ちたらそこで終わり。',
   },
+  tilt: {
+    group: 'terrain',
+    label: '揺れる床',
+    short: '距離',
+    arena: true,
+    help: '前方の床が板ごとにシーソーのように揺れる（先へ行くほど大きく、最後は ±25°）。前へ進んだ距離。',
+  },
   slope: {
     group: 'terrain',
     label: '坂のぼり',
@@ -184,6 +191,19 @@ export const OBJECTIVES = {
     short: '距離',
     arena: true,
     help: 'コアの上に乗せた荷物（体重の 15%）を落とさずに、前へ進んだ距離。荷物が地面に着いたらそこで終わり。',
+  },
+  carry2: {
+    group: 'object',
+    label: '2 段の荷物運び',
+    short: '距離',
+    arena: true,
+    help: 'コアの上に荷物を 2 段に積む（下は体重の 15%、上は 8%）。どちらも落とさずに前へ進んだ距離。どちらかが地面に着いたらそこで終わり。上の荷物は固定されていないので、揺らすと落ちる。',
+  },
+  longjump: {
+    group: 'body',
+    label: '幅跳び',
+    short: '跳んだ距離',
+    help: '体のどこも地面に触れていない間（1 回の跳躍）に、重心が前へ進んだ距離。その一番長いもの。助走してから跳ぶと伸びる。着地する前に試行が終わった跳躍は数えない。',
   },
 };
 
@@ -288,6 +308,9 @@ export class ScoreTracker {
     this.finishAt = -1; // レース：ゴールしたステップ
     this.goals = { a: 0, b: 0 }; // サッカー：得点（a が自分）
     this.goalLog = []; // サッカー：[{ step, side }]
+    this.flightX = null; // 幅跳び：跳んだときの重心の x（宙にいる間）
+    this.flightSteps = 0;
+    this.bestFlight = 0; // 幅跳び：一番長い跳躍
     this.ballSum = 0; // サッカー：ボールの位置の合計（平均を点数に使う）
     this.turn = 0; // 向きの変化の合計（rad、符号つき）
     this.heading = null;
@@ -305,6 +328,17 @@ export class ScoreTracker {
 
   update(com, env) {
     this.steps++;
+    // 幅跳び：体が地面から離れた位置から、次に着いた位置まで（2 ステップ以上宙にいたときだけ）
+    if (env && env.air !== undefined) {
+      if (env.air) {
+        if (this.flightX === null) this.flightX = com.x;
+        this.flightSteps++;
+      } else {
+        if (this.flightX !== null && this.flightSteps >= 2) this.bestFlight = Math.max(this.bestFlight, com.x - this.flightX);
+        this.flightX = null;
+        this.flightSteps = 0;
+      }
+    }
     if (env && env.props && env.props.length) {
       const p = env.props[0];
       if (!this.prop0) this.prop0 = { ...p };
@@ -409,6 +443,8 @@ export class ScoreTracker {
         return Math.hypot(p.x - s.x, p.z - s.z);
       case 'jump':
         return this.maxRise;
+      case 'longjump':
+        return this.bestFlight;
       case 'stand':
         return this.sumRise / Math.max(1, this.totalSteps);
       case 'topple': {

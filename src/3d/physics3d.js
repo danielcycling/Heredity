@@ -9,7 +9,7 @@ import { PHYSICS3D as P, AXES } from './config3d.js';
 import { GENES_PER_JOINT, SIM_DEFAULTS } from '../config.js';
 import { nodeMap, boneLength3d } from './creature3d.js';
 import { ScoreTracker, DUEL_FOLLOW, VERSUS } from '../objectives.js';
-import { arenaFor, measure, segmentDistance, coreInfo, duelArena, footballArena, mergeSizes, RACE_COURSES, RACE_DISTANCE } from '../arena.js';
+import { arenaFor, swingAngle, measure, segmentDistance, coreInfo, duelArena, footballArena, mergeSizes, RACE_COURSES, RACE_DISTANCE } from '../arena.js';
 import { envOf } from '../environments.js';
 
 export { RAPIER };
@@ -199,11 +199,14 @@ export function buildWorld3d(creature, strength = 1, objective = null, envKey = 
   world.numSolverIterations = P.solverIterations;
   world.numInternalPgsIterations = P.internalPgsIterations;
 
+  // 地面の摩擦。氷の上などで倍率があるときは、体との組み合わせで小さい方を使う（平均だと滑らない）
+  const groundDesc = (desc) => (env.friction === 1 ? desc.setFriction(P.groundFriction)
+    : desc.setFriction(P.groundFriction * env.friction).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min));
   let ground = opts.ground;
   if (!ground) {
     const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
     ground = world.createCollider(
-      RAPIER.ColliderDesc.cuboid(5000, 0.5, 5000).setFriction(P.groundFriction).setCollisionGroups(GROUP_GROUND),
+      groundDesc(RAPIER.ColliderDesc.cuboid(5000, 0.5, 5000)).setCollisionGroups(GROUP_GROUND),
       groundBody,
     );
   }
@@ -321,18 +324,29 @@ export function buildWorld3d(creature, strength = 1, objective = null, envKey = 
   const groundColliders = [ground];
   const fixtures = [];
   const props = [];
+  const swings = [];
   if (arena) {
-    const fixed = (o, friction) => {
+    const fixed = (o, friction, isGround = false) => {
       const a = (o.angle || 0) / 2;
       const body = world.createRigidBody(
         RAPIER.RigidBodyDesc.fixed().setTranslation(o.x, o.y, o.z || 0).setRotation({ x: 0, y: 0, z: Math.sin(a), w: Math.cos(a) }),
       );
       return world.createCollider(
-        RAPIER.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2).setFriction(friction).setCollisionGroups(GROUP_GROUND),
+        (isGround ? groundDesc(RAPIER.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2)) : RAPIER.ColliderDesc.cuboid(o.w / 2, o.h / 2, o.d / 2).setFriction(friction)).setCollisionGroups(GROUP_GROUND),
         body,
       );
     };
-    for (const t of arena.terrain) groundColliders.push(fixed(t, P.groundFriction));
+    for (const t of arena.terrain) groundColliders.push(fixed(t, P.groundFriction, true));
+    // 揺れる床の板。位置で動かす剛体（kinematic）で、地面と同じ扱い
+    for (const sw of arena.swings || []) {
+      const a = swingAngle(sw, 0) / 2;
+      const body = world.createRigidBody(
+        RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(sw.x, sw.y, sw.z || 0).setRotation({ x: 0, y: 0, z: Math.sin(a), w: Math.cos(a) }),
+      );
+      const collider = world.createCollider(groundDesc(RAPIER.ColliderDesc.cuboid(sw.w / 2, sw.h / 2, sw.d / 2)).setCollisionGroups(GROUP_GROUND), body);
+      groundColliders.push(collider);
+      swings.push({ ...sw, body });
+    }
     for (const f of arena.fixtures) {
       fixed(f, P.friction);
       fixtures.push({ ...f });
@@ -363,6 +377,7 @@ export function buildWorld3d(creature, strength = 1, objective = null, envKey = 
     arena,
     fixtures,
     props,
+    swings,
     bodies,
     bodyList: [...groupBodies.values()].map((gb) => gb.body),
     bones,
@@ -518,6 +533,12 @@ export class Simulation3D {
       });
     }
     this.applyMedium();
+    // 揺れる床：このステップの終わりの傾きを指示する
+    const t1 = (this.stepCount + 1) * P.dt;
+    for (const sw of this.built.swings || []) {
+      const a = swingAngle(sw, t1) / 2;
+      sw.body.setNextKinematicRotation({ x: 0, y: 0, z: Math.sin(a), w: Math.cos(a) });
+    }
     world.step();
     this.stepCount++;
     if (this.trackWork) this.addMotorWork();
@@ -636,6 +657,7 @@ export class Simulation3D {
       work: this.work,
       eref: this.eref,
     };
+    if (this.tracker.objective === 'longjump') base.air = !this.bodyOnGround();
     if (this.duel) {
       const me = this.centerOfMass();
       const b = this.centerOfMass(this.built.opp.bodyList);
@@ -680,19 +702,30 @@ export class Simulation3D {
     return this.fastSteps >= P.explodeSteps;
   }
 
-  propOnGround() {
-    const { world, props } = this.built;
+  /** collider が地面（地形を含む）に触れているか */
+  onGround(collider) {
+    const { world } = this.built;
     if (!this.groundHandles) this.groundHandles = new Set(this.built.groundColliders.map((c) => c.handle));
     let touched = false;
-    world.contactPairsWith(props[0].collider, (other) => {
+    world.contactPairsWith(collider, (other) => {
       if (touched || !this.groundHandles.has(other.handle)) return;
-      world.contactPair(props[0].collider, other, (manifold) => {
+      world.contactPair(collider, other, (manifold) => {
         for (let i = 0; i < manifold.numContacts(); i++) {
           if (manifold.contactDist(i) < P.touchDistance) touched = true;
         }
       });
     });
     return touched;
+  }
+
+  /** 置いた物のどれかが地面に着いたか（荷物運び） */
+  propOnGround() {
+    return this.built.props.some((p) => this.onGround(p.collider));
+  }
+
+  /** 体のどこかが地面に触れているか（幅跳び） */
+  bodyOnGround() {
+    return this.built.bones.some((b) => this.onGround(b.collider));
   }
 
   coreTouchesGround(built = this.built) {

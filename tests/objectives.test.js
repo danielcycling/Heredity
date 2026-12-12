@@ -408,3 +408,45 @@ test('省エネ歩行：モーターの仕事を数える（2D・3D）', () => {
   idle.run();
   assert.ok(idle.work < s.work * 0.2, `${idle.work} vs ${s.work}`);
 });
+
+test('幅跳び：浮いている間に進んだ距離の最大。着地しなかった跳躍は数えない', () => {
+  const t = new ScoreTracker('longjump', { x: 0, y: 1 }, 10);
+  const steps = [[0, false], [0.1, true], [0.5, true], [0.9, false], [1, true], [1.2, true], [1.3, true]];
+  for (const [x, air] of steps) t.update({ x, y: 1 }, { air });
+  assert.ok(Math.abs(t.score - 0.8) < 1e-12);
+});
+
+test('揺れる床：板が揺れ、生き物が乗れる（2D・3D）', () => {
+  const h = SAMPLES[0];
+  const g = randomGenome(motorJoints(h).length, new Rng(3));
+  const sim = new Simulation(h, g, { objective: 'tilt', duration: 3 });
+  assert.equal(sim.built.swings.length, 30);
+  const a0 = sim.built.swings.map((s) => s.body.getAngle());
+  for (let i = 0; i < 30; i++) sim.step();
+  const a1 = sim.built.swings.map((s) => s.body.getAngle());
+  assert.ok(a0.some((a, i) => Math.abs(a - a1[i]) > 0.01));
+  const r3 = evaluate3dSync(SAMPLES3D[0], randomGenome(motorJoints3d(SAMPLES3D[0]).length, new Rng(3)), { objective: 'tilt', duration: 2 });
+  assert.ok(Number.isFinite(r3.fitness) && !r3.exploded);
+});
+
+test('氷の上：同じ動きでも進みにくい（2D・3D）', () => {
+  const mean = (f) => {
+    let s = 0;
+    for (let k = 0; k < 6; k++) s += Math.abs(f(new Rng(10 + k)));
+    return s / 6;
+  };
+  const h = SAMPLES[0];
+  const n = motorJoints(h).length;
+  const d2 = (env) => mean((r) => evaluate(h, randomGenome(n, r), { duration: 5, env }).distance);
+  assert.ok(d2('ice') < d2('normal'));
+  const h3 = SAMPLES3D[0];
+  const n3 = motorJoints3d(h3).length;
+  const d3 = (env) => mean((r) => evaluate3dSync(h3, randomGenome(n3, r), { duration: 4, env }).distance);
+  assert.ok(d3('ice') < d3('normal'));
+});
+
+test('2 段の荷物運び：荷物が 2 つ積まれる', () => {
+  const a = arenaFor('carry2', { front: 0.5, back: -0.5, length: 1, height: 0.6, width: 0.4, core: { x: 0, z: 0, top: 0.5, length: 0.8, width: 0.1 } }, '2d');
+  assert.equal(a.props.length, 2);
+  assert.ok(a.props[1].y > a.props[0].y);
+});

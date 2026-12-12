@@ -248,6 +248,7 @@ export class CreatureView {
     this.extraGeo = [];
     this.extraMat = [];
     this.propMeshes = [];
+    this.swingMeshes = [];
     if (built.arena) {
       const geo = (g) => (this.extraGeo.push(g), g);
       const mk = (c, o = {}) => {
@@ -266,6 +267,11 @@ export class CreatureView {
           return m;
         };
         for (const t of built.arena.terrain) place(t, tMat).castShadow = true;
+        for (const sw of built.swings || []) {
+          const m = place(sw, tMat);
+          m.castShadow = true;
+          this.swingMeshes.push(m);
+        }
         const fMat = mk(COLORS3D.fixture);
         // 天井などは半透明にして、中の生き物が見えるように
         const gMat = mk(COLORS3D.fixture, { transparent: true, opacity: 0.35, depthWrite: false });
@@ -309,6 +315,10 @@ export class CreatureView {
   }
 
   update() {
+    this.swingMeshes.forEach((m, i) => {
+      const q = this.built.swings[i].body.rotation();
+      m.quaternion.set(q.x, q.y, q.z, q.w);
+    });
     this.built.props.forEach((p, i) => {
       const t = p.body.translation();
       const q = p.body.rotation();

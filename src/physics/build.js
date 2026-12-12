@@ -1,7 +1,7 @@
 // 体の JSON → Planck.js のワールドを組み立てる。
 
 import { World, Vec2, Box, Circle, Edge, RevoluteJoint } from '../../vendor/planck.mjs';
-import { arenaFor, measure, coreInfo, duelArena, footballArena, mergeSizes, RACE_COURSES } from '../arena.js';
+import { arenaFor, swingAngle, measure, coreInfo, duelArena, footballArena, mergeSizes, RACE_COURSES } from '../arena.js';
 import { envOf } from '../environments.js';
 import { SCALE, PHYSICS } from '../config.js';
 import { nodeMap, boneMap, boneLength } from '../model/creature.js';
@@ -30,12 +30,14 @@ export function buildWorld(creature, strength = 1, objective = null, envKey = nu
   // 起き上がり：上下さかさま（180° 回した姿）で置く
   if (objective === 'rightup') creature = { ...creature, nodes: creature.nodes.map((n) => ({ ...n, x: -n.x, y: -n.y })) };
 
+  // 地面の摩擦。Planck は 2 つの摩擦係数の積の平方根を使うので、地面だけに倍率の 2 乗を掛けると全体で倍率どおりになる
+  const groundFriction = PHYSICS.groundFriction * env.friction ** 2;
   let ground = opts.ground;
   if (!ground) {
     ground = world.createBody({ type: 'static' });
     ground.createFixture({
       shape: new Edge(Vec2(-1000, 0), Vec2(5000, 0)),
-      friction: PHYSICS.groundFriction,
+      friction: groundFriction,
     });
   }
 
@@ -114,10 +116,17 @@ export function buildWorld(creature, strength = 1, objective = null, envKey = nu
 
   const fixtures = [];
   const props = [];
+  const swings = [];
   if (arena) {
+    // 揺れる床の板。動かす剛体（kinematic）で、地面と同じ扱い
+    for (const s of arena.swings || []) {
+      const body = world.createBody({ type: 'kinematic', position: Vec2(s.x, s.y), angle: swingAngle(s, 0) });
+      body.createFixture({ shape: new Box(s.w / 2, s.h / 2), friction: groundFriction });
+      swings.push({ ...s, body });
+    }
     // 地形は地面と同じ剛体に付ける（コアが触れたら接地）
     for (const t of arena.terrain) {
-      ground.createFixture({ shape: new Box(t.w / 2, t.h / 2, Vec2(t.x, t.y), t.angle || 0), friction: PHYSICS.groundFriction });
+      ground.createFixture({ shape: new Box(t.w / 2, t.h / 2, Vec2(t.x, t.y), t.angle || 0), friction: groundFriction });
     }
     for (const f of arena.fixtures) {
       const body = world.createBody({ type: 'static', position: Vec2(f.x, f.y), angle: f.angle || 0 });
@@ -147,6 +156,8 @@ export function buildWorld(creature, strength = 1, objective = null, envKey = nu
     arena,
     fixtures,
     props,
+    swings,
+    groundBodies: new Set([ground, ...swings.map((s) => s.body)]),
     bodies,
     bones,
     core: bodies.get(creature.core),
