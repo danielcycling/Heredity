@@ -13,6 +13,7 @@ import { motorJoints, emptyCreature3d, sameBody, validate3d, normalize3d } from 
 import { evaluate3d, initPhysics, buildWorld3d } from './physics3d.js';
 import { Player3D } from './render3d.js';
 import { RACE_CPU, FOOTBALL_CPU } from './cpuSports3d.js';
+import { TUG_CPU, HILL_CPU, TERRITORY_CPU } from './cpuContests3d.js';
 import { CPU_DATA } from './cpuData3d.js';
 
 const storage = createStorage({ prefix: 'heredity3d', format: 'heredity3d', normalize: normalize3d });
@@ -165,8 +166,8 @@ const kit = {
   createPlayer: (canvas, opts) => new Player3D(canvas, opts),
   storage,
   cpus: CPU_DATA, // 押し出し相撲の CPU の選手（src/cpu.js）
-  // 種目ごとの CPU。綱引きは走る CPU、キング・オブ・ザ・ヒルは押し出し相撲の CPU、陣取りはサッカーの CPU を使う
-  cpuSets: { duel: CPU_DATA, race: RACE_CPU, football: FOOTBALL_CPU, crace: RACE_CPU, tug: RACE_CPU, hill: CPU_DATA, territory: FOOTBALL_CPU, royale: CPU_DATA },
+  // 種目ごとの CPU。障害物レースはレースの CPU、バトルロイヤルは押し出し相撲の CPU を使う
+  cpuSets: { duel: CPU_DATA, race: RACE_CPU, football: FOOTBALL_CPU, crace: RACE_CPU, tug: TUG_CPU, hill: HILL_CPU, territory: TERRITORY_CPU, royale: CPU_DATA },
   normalize: normalize3d,
   async massOf(c) {
     await initPhysics();

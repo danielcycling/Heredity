@@ -14,6 +14,7 @@ import { evaluate } from './physics/simulate.js';
 import { Player } from './ui/player.js';
 import * as storage from './storage.js';
 import { RACE_CPU, FOOTBALL_CPU } from './cpuSports.js';
+import { TUG_CPU, HILL_CPU, TERRITORY_CPU } from './cpuContests.js';
 import { CPU_DATA } from './cpuData.js';
 
 const state = {
@@ -168,8 +169,8 @@ const kit = {
   createPlayer: (canvas, opts) => new Player(canvas, opts),
   storage,
   cpus: CPU_DATA, // 押し出し相撲の CPU の選手（src/cpu.js）
-  // 種目ごとの CPU。綱引きは走る CPU、キング・オブ・ザ・ヒルは押し出し相撲の CPU、陣取りはサッカーの CPU を使う
-  cpuSets: { duel: CPU_DATA, race: RACE_CPU, football: FOOTBALL_CPU, crace: RACE_CPU, tug: RACE_CPU, hill: CPU_DATA, territory: FOOTBALL_CPU, royale: CPU_DATA },
+  // 種目ごとの CPU。障害物レースはレースの CPU、バトルロイヤルは押し出し相撲の CPU を使う
+  cpuSets: { duel: CPU_DATA, race: RACE_CPU, football: FOOTBALL_CPU, crace: RACE_CPU, tug: TUG_CPU, hill: HILL_CPU, territory: TERRITORY_CPU, royale: CPU_DATA },
   normalize,
   massOf: (c) => buildWorld(c).bones.reduce((m, b) => m + b.body.getMass(), 0),
 };

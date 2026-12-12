@@ -6,6 +6,8 @@ import { CPU_DATA } from '../src/cpuData.js';
 import { CPU_DATA as CPU_DATA3D } from '../src/3d/cpuData3d.js';
 import { RACE_CPU, FOOTBALL_CPU } from '../src/cpuSports.js';
 import { RACE_CPU as RACE_CPU3D, FOOTBALL_CPU as FOOTBALL_CPU3D } from '../src/3d/cpuSports3d.js';
+import { TUG_CPU, HILL_CPU, TERRITORY_CPU } from '../src/cpuContests.js';
+import { TUG_CPU as TUG_CPU3D, HILL_CPU as HILL_CPU3D, TERRITORY_CPU as TERRITORY_CPU3D } from '../src/3d/cpuContests3d.js';
 import { GENE_RANGES, GENES_PER_JOINT, STRENGTH_RANGE } from '../src/config.js';
 import { normalize, validate, motorJoints } from '../src/model/creature.js';
 import { normalize3d, validate3d, motorJoints as motorJoints3d } from '../src/3d/creature3d.js';
@@ -27,14 +29,21 @@ const sets = [
   ['3D', 'race', RACE_CPU3D, ...D3],
   ['2D', 'football', FOOTBALL_CPU, ...D2],
   ['3D', 'football', FOOTBALL_CPU3D, ...D3],
+  ['2D', 'tug', TUG_CPU, ...D2],
+  ['3D', 'tug', TUG_CPU3D, ...D3],
+  ['2D', 'hill', HILL_CPU, ...D2],
+  ['3D', 'hill', HILL_CPU3D, ...D3],
+  ['2D', 'territory', TERRITORY_CPU, ...D2],
+  ['3D', 'territory', TERRITORY_CPU3D, ...D3],
 ];
+const NO_MAX = ['tug', 'hill', 'territory']; // 最強のない種目
 
 for (const [dim, mode, data, norm, valid, motors, ev] of sets) {
   const label = `${dim} の${MODES[mode].label}の CPU`;
   test(`${label}：エディタで作れる体・遺伝子と筋力の範囲の中`, () => {
     const levels = CPU_LEVELS.map((l) => l.id);
     assert.ok(cpuShapes(data).length >= 2);
-    assert.equal(cpuList(data).filter((c) => c.level === 'max').length, 1, '最強は 1 体');
+    assert.equal(cpuList(data).filter((c) => c.level === 'max').length, NO_MAX.includes(mode) ? 0 : 1, '最強は 1 体（綱引き・ヒル・陣取りはなし）');
     for (const [id, s] of Object.entries(data)) {
       const v = valid(s.creature);
       assert.ok(v.ok, `${id}: ${v.errors.map((e) => e.message).join(' / ')}`);
