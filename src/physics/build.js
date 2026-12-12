@@ -1,7 +1,7 @@
 // 体の JSON → Planck.js のワールドを組み立てる。
 
 import { World, Vec2, Box, Circle, Edge, RevoluteJoint } from '../../vendor/planck.mjs';
-import { arenaFor, measure, coreInfo, duelArena } from '../arena.js';
+import { arenaFor, measure, coreInfo, duelArena, footballArena, mergeSizes, RACE_COURSES } from '../arena.js';
 import { envOf } from '../environments.js';
 import { SCALE, PHYSICS } from '../config.js';
 import { nodeMap, boneMap, boneLength } from '../model/creature.js';
@@ -46,7 +46,8 @@ export function buildWorld(creature, strength = 1, objective = null, envKey = nu
   const coreBone = creature.bones.find((b) => b.id === creature.core);
   const size = measure(creature.nodes.map((n) => toWorld(n)));
   if (coreBone) size.core = coreInfo(toWorld(nodes.get(coreBone.from)), toWorld(nodes.get(coreBone.to)), coreBone.width * SCALE);
-  const arena = arenaFor(objective, size, '2d');
+  // opts.arena：配置を外から渡す（サッカー）。opts.courseSize：この大きさでコースを作る（レースで 2 体に同じコース）
+  const arena = opts.arena !== undefined ? opts.arena : arenaFor(objective, opts.courseSize ? { ...opts.courseSize, core: size.core } : size, '2d');
   if (arena && arena.base) offset.y += arena.base;
   if (opts.place) offset.x += opts.place(size);
 
@@ -154,6 +155,75 @@ export function buildWorld(creature, strength = 1, objective = null, envKey = nu
   };
 }
 
+/** 地面に置いたときの大きさ（measure の結果） */
+export function spawnSize(creature) {
+  const off = spawnOffset(creature);
+  return measure(creature.nodes.map((n) => ({ x: n.x * SCALE + off.x, y: -n.y * SCALE + off.y })));
+}
+
+/** 体の高さ(m) */
+export function bodyHeight(creature) {
+  const ys = creature.nodes.map((n) => n.y * SCALE);
+  return ys.length ? Math.max(0.1, Math.max(...ys) - Math.min(...ys)) : 0.5;
+}
+
+/** レース：コース（RACE_COURSES）を 2 体の大きい方に合わせて作り、ゴールの距離を付ける */
+export function buildRace(creature, strength, envKey, course, distance, other = null) {
+  const size = other ? mergeSizes(spawnSize(creature), spawnSize(other)) : spawnSize(creature);
+  const c = RACE_COURSES[course] || RACE_COURSES.flat;
+  const a = buildWorld(creature, strength, c.objective, envKey, { courseSize: size });
+  const base = a.arena || { terrain: [], fixtures: [], props: [] };
+  a.arena = { ...base, finish: distance, markers: [...(base.markers || []), { x: distance }] };
+  return a;
+}
+
+/**
+ * サッカー：中央にボール、A（左、右向き）と左右反転した B（右、左向き）がボールをはさんで向かい合う。
+ * 両端にゴール（x=±F）。A は右のゴールを、B は左のゴールを狙う。A の build に opp を付けて返す
+ */
+export function buildFootball(creature, strength = 1, envKey = null, opp = {}, spacing = 1) {
+  const other = opp.creature || creature;
+  const la = bodyLength(creature);
+  const lb = bodyLength(other);
+  const arena = footballArena(Math.max(la, lb), Math.max(bodyHeight(creature), bodyHeight(other)), '2d');
+  const { r } = arena.football;
+  const gap = Math.max(0.05, 0.15 * ((la + lb) / 2)) * spacing;
+  const a = buildWorld(creature, strength, 'football', envKey, { group: -1, arena, place: (size) => -(size.front + r + gap) });
+  a.opp = buildWorld(mirror(other), opp.strength ?? strength, null, envKey, {
+    world: a.world,
+    ground: a.ground,
+    group: -2,
+    sign: -1,
+    place: (size) => -size.back + r + gap,
+  });
+  a.initial = snapshot([...a.bones, ...a.opp.bones, ...a.props].map((x) => x.body));
+  return a;
+}
+
+/** 左右反転した体（関節の可動域も反転） */
+function mirror(c) {
+  return {
+    ...c,
+    nodes: c.nodes.map((n) => ({ ...n, x: -n.x })),
+    joints: c.joints.map((j) => ({ ...j, lower: -j.upper, upper: -j.lower })),
+  };
+}
+
+/** 剛体の位置と向きを覚える（サッカーで得点のあと元に戻すため） */
+function snapshot(bodies) {
+  return bodies.map((body) => ({ body, pos: body.getPosition().clone(), angle: body.getAngle() }));
+}
+
+/** 覚えた位置と向きに戻し、止める */
+export function restore(initial) {
+  for (const { body, pos, angle } of initial) {
+    body.setTransform(pos, angle);
+    body.setLinearVelocity(Vec2(0, 0));
+    body.setAngularVelocity(0);
+    body.setAwake(true);
+  }
+}
+
 /** 体の前後の長さ(m)（土俵の大きさと立ち位置の間合いに使う） */
 export function bodyLength(creature) {
   const xs = creature.nodes.map((n) => n.x * SCALE);
@@ -177,12 +247,7 @@ export function buildDuel(creature, strength = 1, envKey = null, opp = {}, spaci
     place: (size) => -(size.front + gap),
   });
   a.arena = { ...a.arena, ...duelArena(Math.max(la, lb), '2d') };
-  const mirrored = {
-    ...other,
-    nodes: other.nodes.map((n) => ({ ...n, x: -n.x })),
-    joints: other.joints.map((j) => ({ ...j, lower: -j.upper, upper: -j.lower })),
-  };
-  a.opp = buildWorld(mirrored, opp.strength ?? strength, null, envKey, {
+  a.opp = buildWorld(mirror(other), opp.strength ?? strength, null, envKey, {
     world: a.world,
     ground: a.ground,
     group: -2,

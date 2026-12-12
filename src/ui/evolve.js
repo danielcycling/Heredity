@@ -1,12 +1,12 @@
 // 進化画面：GA を回し、世代・最高記録・平均とグラフを表示する。
 
 import { GA_DEFAULTS, SIM_DEFAULTS, STRENGTH_RANGE, defaultWorkerCount } from '../config.js';
-import { OBJECTIVES, GROUPS, objectiveOf, objectivesFor, unitOf } from '../objectives.js';
+import { OBJECTIVES, GROUPS, objectiveOf, objectivesFor, unitOf, VERSUS } from '../objectives.js';
 import { goalDiagram } from './goalDiagram.js';
 import { ENVIRONMENTS, ENV_KEYS, envOf } from '../environments.js';
 import { GeneticAlgorithm } from '../ga/ga.js';
 import { pickOpponents } from '../ga/sparring.js';
-import { DEFAULT_CPU, cpuShapes, parseCpuId, levelLabel, cpuName, cpuOpponent } from '../cpu.js';
+import { DEFAULT_CPU, defaultCpuId, cpuShapes, parseCpuId, levelLabel, cpuName, cpuOpponent } from '../cpu.js';
 import { FitnessChart } from './chart.js';
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -93,7 +93,7 @@ export class EvolveScreen {
       <div id="goal-diagram"></div>
       <p class="muted hint" id="goal-help"></p>
       <div id="goal-sparring">
-        <label>練習相手の形<select id="goal-cpu-shape">${cpuShapes(this.kit.cpus).map((x) => `<option value="${x.id}">${x.name}</option>`).join('')}</select></label>
+        <label>練習相手の形<select id="goal-cpu-shape"></select></label>
         <label>練習相手の強さ<select id="goal-cpu-level"></select></label>
         <label class="check"><input type="checkbox" id="goal-cpu-only"> CPU だけと戦う</label>
         <p class="muted hint">毎世代、全員がこの CPU と、集団から選んだ 3 体（これまでの最強・前の世代の最強・抽選）と戦い、その平均が点数になります。「CPU だけ」にすると集団の相手を入れません（その CPU の倒し方だけを覚えやすくなります）。進化の途中で変えると、次の世代から変わります。</p>
@@ -110,10 +110,16 @@ export class EvolveScreen {
     const levelSel = this.$('#goal-cpu-level');
     const cpuOnly = this.$('#goal-cpu-only');
     // 強さの選択肢は形ごとに違う（最強は特別な形だけ）
+    // 練習相手の CPU は種目（押し出し相撲・サッカー）ごとに違う
     const fillLevels = () => {
-      const { shape, level } = parseCpuId(this.kit.cpus, this.settings.sparring);
+      const cpus = this.cpusFor(this.settings.objective);
+      const shapes = cpuShapes(cpus);
+      shapeSel.innerHTML = shapes.map((x) => `<option value="${x.id}">${x.name}</option>`).join('');
+      if (!shapes.length) return;
+      if (!shapes.some((x) => x.id === parseCpuId(cpus, this.settings.sparring).shape)) this.settings.sparring = defaultCpuId(cpus);
+      const { shape, level } = parseCpuId(cpus, this.settings.sparring);
       shapeSel.value = shape;
-      const sh = cpuShapes(this.kit.cpus).find((x) => x.id === shape);
+      const sh = shapes.find((x) => x.id === shape);
       levelSel.innerHTML = (sh ? sh.levels : []).map((l) => `<option value="${l}">${levelLabel(l)}</option>`).join('');
       levelSel.value = level;
       this.settings.sparring = `${shape}:${level}`;
@@ -123,7 +129,7 @@ export class EvolveScreen {
     // 練習相手は途中で変えてもよい（次の世代から）。今の進化が押し出し相撲なら、すぐに反映する
     const applySparring = () => {
       const run = this.app.getRun();
-      if (run && objectiveOf(run.simOptions) === 'duel') {
+      if (run && objectiveOf(run.simOptions) === this.settings.objective && VERSUS.includes(this.settings.objective)) {
         run.simOptions = { ...run.simOptions, sparring: this.settings.sparring, sparringOnly: this.settings.sparringOnly };
         this.previewGen = -1;
         this.app.saveRun();
@@ -132,8 +138,9 @@ export class EvolveScreen {
     };
     shapeSel.onchange = () => {
       // 形を変えたら、今の強さがあればそのまま、なければその形の最初の強さ
-      const sh = cpuShapes(this.kit.cpus).find((x) => x.id === shapeSel.value);
-      const { level } = parseCpuId(this.kit.cpus, this.settings.sparring);
+      const cpus = this.cpusFor(this.settings.objective);
+      const sh = cpuShapes(cpus).find((x) => x.id === shapeSel.value);
+      const { level } = parseCpuId(cpus, this.settings.sparring);
       this.settings.sparring = `${sh.id}:${sh.levels.includes(level) ? level : sh.levels.includes('mid') ? 'mid' : sh.levels[0]}`;
       fillLevels();
       applySparring();
@@ -150,7 +157,8 @@ export class EvolveScreen {
       this.$('#goal-env-help').textContent = eh;
       this.$('#goal-env-help').hidden = !eh;
       this.$('#goal-strength-val').textContent = `×${this.settings.strength.toFixed(2)}`;
-      this.$('#goal-sparring').hidden = this.settings.objective !== 'duel';
+      this.$('#goal-sparring').hidden = !VERSUS.includes(this.settings.objective) || !cpuShapes(this.cpusFor(this.settings.objective)).length;
+      fillLevels();
       this.refresh();
     };
     sel.onchange = () => { this.settings.objective = sel.value; update(); };
@@ -226,7 +234,7 @@ export class EvolveScreen {
       strength: this.settings.strength,
       env: this.settings.env,
     };
-    if (this.settings.objective === 'duel') {
+    if (VERSUS.includes(this.settings.objective)) {
       simOptions.sparring = this.settings.sparring;
       simOptions.sparringOnly = this.settings.sparringOnly;
     }
@@ -256,12 +264,12 @@ export class EvolveScreen {
     this.showMessage('');
     this.refresh();
     const pool = this.ensurePool();
-    const duel = objectiveOf(run.simOptions) === 'duel';
+    const duel = VERSUS.includes(objectiveOf(run.simOptions)); // 相手と戦う目標（押し出し相撲・サッカー）
     const loop = (async () => {
       try {
         while (this.token === token) {
           const t0 = performance.now();
-          // 押し出し相撲：練習相手の CPU＋集団から選んだ相手（練習相手は途中で変わることがあるので毎世代読む）
+          // 押し出し相撲・サッカー：練習相手の CPU＋集団から選んだ相手（練習相手は途中で変わることがあるので毎世代読む）
           const options = duel ? {
             ...run.simOptions,
             opponents: pickOpponents(run.ga, this.cpuOf(run), { cpuOnly: run.simOptions.sparringOnly === true }),
@@ -326,7 +334,7 @@ export class EvolveScreen {
     set('#stat-speed', this.running && this.lastGenMs ? `${(this.lastGenMs / 1000).toFixed(2)} 秒/世代` : '');
     const so = run ? { ...SIM_DEFAULTS, ...run.simOptions } : null;
     set('#evo-creature', run
-      ? `対象：${run.creature.name}（目標 ${OBJECTIVES[objectiveOf(so)].label}・筋力 ×${so.strength.toFixed(2)}${envOf(so).key !== 'normal' ? `・${ENVIRONMENTS[envOf(so).key].label}` : ''}${objectiveOf(so) === 'duel' ? `・練習相手 ${cpuName(this.kit.cpus, so.sparring)}${so.sparringOnly ? 'だけ' : ''}` : ''}・モーター ${run.ga.motorCount}・個体数 ${run.ga.params.populationSize}）`
+      ? `対象：${run.creature.name}（目標 ${OBJECTIVES[objectiveOf(so)].label}・筋力 ×${so.strength.toFixed(2)}${envOf(so).key !== 'normal' ? `・${ENVIRONMENTS[envOf(so).key].label}` : ''}${VERSUS.includes(objectiveOf(so)) && this.cpuOf(run) ? `・練習相手 ${cpuName(this.cpusFor(objectiveOf(so)), so.sparring)}${so.sparringOnly ? 'だけ' : ''}` : ''}・モーター ${run.ga.motorCount}・個体数 ${run.ga.params.populationSize}）`
       : `対象：${this.app.getCreature().name}`);
     const stale = this.$('#goal-stale');
     if (stale) stale.hidden = !this.goalChanged();
@@ -341,12 +349,12 @@ export class EvolveScreen {
     // プレビュー：これまでの最優秀が更新されたら差し替える（押し出し相撲は、練習相手の CPU と戦うところ）
     if (ever && ever.generation !== this.previewGen && this.root.classList.contains('active')) {
       this.previewGen = ever.generation;
-      const cpu = objectiveOf(run.simOptions) === 'duel' ? this.cpuOf(run) : null;
+      const cpu = VERSUS.includes(objectiveOf(run.simOptions)) ? this.cpuOf(run) : null;
       this.player.load([{
         creature: run.creature,
         genome: ever.bestGenome,
         options: cpu ? { ...run.simOptions, opponent: cpu.genome, oppCreature: cpu.creature, oppStrength: cpu.strength } : run.simOptions,
-        label: `第${ever.generation}世代の最優秀${cpu ? ` vs ${cpuName(this.kit.cpus, run.simOptions.sparring)}` : ''}`,
+        label: `第${ever.generation}世代の最優秀${cpu ? ` vs ${cpuName(this.cpusFor(objectiveOf(run.simOptions)), run.simOptions.sparring)}` : ''}`,
         color: '#338ced',
       }]);
       this.player.play();
@@ -356,7 +364,13 @@ export class EvolveScreen {
 
   /** 今の進化の練習相手（CPU） */
   cpuOf(run) {
-    return cpuOpponent(this.kit.cpus, run.simOptions.sparring);
+    const cpus = this.cpusFor(objectiveOf(run.simOptions));
+    return cpuShapes(cpus).length ? cpuOpponent(cpus, run.simOptions.sparring) : null;
+  }
+
+  /** 目標（種目）ごとの CPU */
+  cpusFor(objective) {
+    return (this.kit.cpuSets && this.kit.cpuSets[objective]) || (objective === 'duel' ? this.kit.cpus : {});
   }
 
   renderTable(hist) {

@@ -8,8 +8,8 @@ import RAPIER from '../../vendor/rapier/rapier.mjs';
 import { PHYSICS3D as P, AXES } from './config3d.js';
 import { GENES_PER_JOINT, SIM_DEFAULTS } from '../config.js';
 import { nodeMap, boneLength3d } from './creature3d.js';
-import { ScoreTracker, DUEL_FOLLOW } from '../objectives.js';
-import { arenaFor, measure, segmentDistance, coreInfo, duelArena } from '../arena.js';
+import { ScoreTracker, DUEL_FOLLOW, VERSUS } from '../objectives.js';
+import { arenaFor, measure, segmentDistance, coreInfo, duelArena, footballArena, mergeSizes, RACE_COURSES, RACE_DISTANCE } from '../arena.js';
 import { envOf } from '../environments.js';
 
 export { RAPIER };
@@ -83,14 +83,7 @@ export function buildDuel3d(creature, strength = 1, envKey = null, opp = {}, spa
     place: (size) => -(size.front + gap),
   });
   a.arena = { ...a.arena, ...duelArena(Math.max(la, lb), '3d') };
-  // y 軸まわりに 180° 回した体。x・z 軸の関節は回転の向きが逆になるので、可動域と動かす向きも反転する
-  const flips = (j) => j.axis !== 'y';
-  const turned = {
-    ...other,
-    nodes: other.nodes.map((n) => ({ ...n, x: -n.x, z: -n.z })),
-    joints: other.joints.map((j) => (flips(j) ? { ...j, lower: -j.upper, upper: -j.lower } : j)),
-  };
-  a.opp = buildWorld3d(turned, opp.strength ?? strength, null, envKey, {
+  a.opp = buildWorld3d(turn(other), opp.strength ?? strength, null, envKey, {
     world: a.world,
     ground: a.ground,
     groups: GROUP_DUEL_B,
@@ -98,6 +91,72 @@ export function buildDuel3d(creature, strength = 1, envKey = null, opp = {}, spa
     place: (size) => -size.back + gap,
   });
   return a;
+}
+
+// y 軸まわりに 180° 回した体。x・z 軸の関節は回転の向きが逆になるので、可動域と動かす向きも反転する
+const flips = (j) => j.axis !== 'y';
+function turn(c) {
+  return {
+    ...c,
+    nodes: c.nodes.map((n) => ({ ...n, x: -n.x, z: -n.z })),
+    joints: c.joints.map((j) => (flips(j) ? { ...j, lower: -j.upper, upper: -j.lower } : j)),
+  };
+}
+
+/** 体の高さ(m) */
+export function bodyHeight3d(creature) {
+  const ys = creature.nodes.map((n) => n.y);
+  return ys.length ? Math.max(0.1, Math.max(...ys) - Math.min(...ys)) : 0.3;
+}
+
+/** 地面に置いたときの大きさ（measure の結果） */
+export function spawnSize3d(creature) {
+  const off = spawnOffset3d(creature);
+  return measure(creature.nodes.map((n) => ({ x: n.x + off.x, y: n.y + off.y, z: n.z + off.z })));
+}
+
+/** レース：コース（RACE_COURSES）を 2 体の大きい方に合わせて作り、ゴールの距離を付ける */
+export function buildRace3d(creature, strength, envKey, course, distance, other = null) {
+  const size = other ? mergeSizes(spawnSize3d(creature), spawnSize3d(other)) : spawnSize3d(creature);
+  const c = RACE_COURSES[course] || RACE_COURSES.flat;
+  const a = buildWorld3d(creature, strength, c.objective, envKey, { courseSize: size });
+  const base = a.arena || { terrain: [], fixtures: [], props: [] };
+  a.arena = { ...base, finish: distance, markers: [...(base.markers || []), { x: distance }] };
+  return a;
+}
+
+/**
+ * サッカー：中央にボール、A（-x 側、+x 向き）と 180° 回した B（+x 側、-x 向き）がボールをはさんで向かい合う。
+ * 周りを壁で囲み、両端のゴール（x=±F、|z| < g）。A の build に opp を付けて返す
+ */
+export function buildFootball3d(creature, strength = 1, envKey = null, opp = {}, spacing = 1) {
+  const other = opp.creature || creature;
+  const la = bodyLength3d(creature);
+  const lb = bodyLength3d(other);
+  const arena = footballArena(Math.max(la, lb), Math.max(bodyHeight3d(creature), bodyHeight3d(other)), '3d');
+  const { r } = arena.football;
+  const gap = Math.max(0.05, 0.15 * ((la + lb) / 2)) * spacing;
+  const a = buildWorld3d(creature, strength, 'football', envKey, { groups: GROUP_DUEL_A, arena, place: (size) => -(size.front + r + gap) });
+  a.opp = buildWorld3d(turn(other), opp.strength ?? strength, null, envKey, {
+    world: a.world,
+    ground: a.ground,
+    groups: GROUP_DUEL_B,
+    sign: (j) => (flips(j) ? -1 : 1),
+    place: (size) => -size.back + r + gap,
+  });
+  const bodies = [...a.bodyList, ...a.opp.bodyList, ...a.props.map((p) => p.body)];
+  a.initial = bodies.map((body) => ({ body, pos: { ...body.translation() }, rot: { ...body.rotation() } }));
+  return a;
+}
+
+/** 覚えた位置と向きに戻し、止める（サッカーの得点のあと） */
+export function restore3d(initial) {
+  for (const { body, pos, rot } of initial) {
+    body.setTranslation(pos, true);
+    body.setRotation(rot, true);
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  }
 }
 
 /** 動かない関節（モーターなし・下限＝上限）でつながった骨をまとめる。戻り値: 骨ID → グループ番号 */
@@ -156,7 +215,8 @@ export function buildWorld3d(creature, strength = 1, objective = null, envKey = 
   const coreBone = creature.bones.find((b) => b.id === creature.core);
   const size = measure(creature.nodes.map((n) => toWorld(n)));
   if (coreBone) size.core = coreInfo(toWorld(nodes.get(coreBone.from)), toWorld(nodes.get(coreBone.to)), coreBone.width);
-  const arena = arenaFor(objective, size, '3d');
+  // opts.arena：配置を外から渡す（サッカー）。opts.courseSize：この大きさでコースを作る（レースで 2 体に同じコース）
+  const arena = opts.arena !== undefined ? opts.arena : arenaFor(objective, opts.courseSize ? { ...opts.courseSize, core: size.core } : size, '3d');
   if (arena && arena.base) off.y += arena.base;
   if (opts.place) off.x += opts.place(size);
 
@@ -369,11 +429,17 @@ export class Simulation3D {
     this.options = { ...SIM_DEFAULTS, ...options };
     this.creature = creature;
     this.genome = genome;
-    this.duel = this.options.objective === 'duel';
-    this.built = this.duel
-      ? buildDuel3d(creature, this.options.strength, this.options.env,
-        { creature: this.options.oppCreature, strength: this.options.oppStrength }, this.options.spacing || 1)
-      : buildWorld3d(creature, this.options.strength, this.options.objective, this.options.env);
+    const o = this.options;
+    this.duel = o.objective === 'duel';
+    this.football = o.objective === 'football';
+    this.race = o.objective === 'race';
+    this.two = this.duel || this.football; // 2 体が同じ世界にいる
+    const opp = { creature: o.oppCreature, strength: o.oppStrength };
+    if (this.duel) this.built = buildDuel3d(creature, o.strength, o.env, opp, o.spacing || 1);
+    else if (this.football) this.built = buildFootball3d(creature, o.strength, o.env, opp, o.spacing || 1);
+    else if (this.race) this.built = buildRace3d(creature, o.strength, o.env, o.course, o.raceDistance || RACE_DISTANCE['3d'], o.raceWith || null);
+    else this.built = buildWorld3d(creature, o.strength, o.objective, o.env);
+    this.kickoffStep = 0; // サッカー：最後に始めた（得点のあと戻した）ステップ。遺伝子の時計はここから
     this.totalSteps = Math.round(this.options.duration / P.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
       this.dispose();
@@ -382,7 +448,7 @@ export class Simulation3D {
     const split = (g) => this.built.motors.map((_, i) => g.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
     this.genes = split(genome);
     // 対決の相手の遺伝子（指定がなければ自分と同じ）
-    if (this.duel) {
+    if (this.two) {
       const opp = this.options.opponent || genome;
       const om = this.built.opp.motors;
       if (opp.length !== om.length * GENES_PER_JOINT) {
@@ -436,7 +502,7 @@ export class Simulation3D {
 
   step() {
     if (this.done) return false;
-    const t = this.time;
+    const t = (this.stepCount - this.kickoffStep) * P.dt;
     const { motors, world } = this.built;
     for (let i = 0; i < motors.length; i++) {
       const m = motors[i];
@@ -445,7 +511,7 @@ export class Simulation3D {
       m.joint.configureMotorPosition(target, m.stiffness, m.damping);
       this.targets[i] = target;
     }
-    if (this.duel) {
+    if (this.two) {
       this.built.opp.motors.forEach((m, i) => {
         const [A, T, phi] = this.oppGenes[i];
         m.joint.configureMotorPosition(m.mid + m.sign * A * m.half * Math.sin((2 * Math.PI * t) / T + phi), m.stiffness, m.damping);
@@ -469,6 +535,24 @@ export class Simulation3D {
       && (this.tracker.duelResult === 'draw' || this.tracker.steps - this.tracker.duelAt >= Math.round(DUEL_FOLLOW / P.dt))) {
       this.finish();
       return false;
+    }
+    // レース：ゴールしたら終わり
+    if (this.race && this.tracker.finishAt >= 0) {
+      this.finish();
+      return false;
+    }
+    // サッカー：得点したら（延長のゴールデンゴールなら終わり）全員を元の位置に戻して再開。
+    // ボールが壁を越えて外に出たときも、得点なしで戻す
+    if (this.football) {
+      const g = this.goalCheck();
+      if (g) {
+        if (g !== 'out') this.tracker.addGoal(g);
+        if (g !== 'out' && this.options.goldenGoal) {
+          this.finish();
+          return false;
+        }
+        this.kickoff();
+      }
     }
     // 溝や平均台から落ちたら終わり
     const fb = this.built.arena && this.built.arena.fallBelow;
@@ -495,7 +579,22 @@ export class Simulation3D {
     return true;
   }
 
-  /** 置いた物の位置と、体から 1 つ目の物までの最短距離（物がなければ null） */
+  /** サッカー：'a'（A＝左の得点）| 'b' | 'out'（外に出た）| null */
+  goalCheck() {
+    const { F, W, g, depth } = this.built.arena.football;
+    const p = this.built.props[0].body.translation();
+    if (Math.abs(p.z) < g && Math.abs(p.x) > F) return p.x > 0 ? 'a' : 'b';
+    if (Math.abs(p.x) > F + depth + 0.5 || Math.abs(p.z) > W + 0.5 || p.y < -1) return 'out';
+    return null;
+  }
+
+  /** サッカー：全員とボールを最初の位置に戻す（遺伝子の時計も最初から） */
+  kickoff() {
+    restore3d(this.built.initial);
+    this.kickoffStep = this.stepCount;
+    this.fastSteps = 0;
+  }
+
   /** モーターの仕事 |τω|dt を足す。τ は Rapier の位置モーターと同じ式（ばね＋減衰、上限つき）で見積もる */
   addMotorWork() {
     this.built.motors.forEach((m, i) => {
@@ -521,7 +620,7 @@ export class Simulation3D {
       body.applyImpulse({ x: m * k * (flow - v.x), y: m * k * -v.y, z: m * k * -v.z }, true);
     };
     for (const body of this.built.bodyList) push(body);
-    if (this.duel) for (const body of this.built.opp.bodyList) push(body);
+    if (this.two) for (const body of this.built.opp.bodyList) push(body);
     for (const { body } of this.built.props) push(body);
   }
 
@@ -546,6 +645,7 @@ export class Simulation3D {
       };
     }
     if (!props.length) return base;
+    if (this.football) base.ball = props[0].body.translation().x;
     const pos = props.map((p) => {
       const c = p.body.translation();
       const q = p.body.rotation();
@@ -564,7 +664,7 @@ export class Simulation3D {
   }
 
   checkExplosion() {
-    const all = this.duel ? [...this.built.bodyList, ...this.built.opp.bodyList] : this.built.bodyList;
+    const all = this.two ? [...this.built.bodyList, ...this.built.opp.bodyList] : this.built.bodyList;
     let fast = false;
     for (const body of all) {
       const p = body.translation();
@@ -644,6 +744,10 @@ export class Simulation3D {
       duelEdge: this.duel ? this.tracker.duelEdge : undefined,
       duelAt: this.duel ? this.tracker.duelAt : undefined,
       duelFly: this.duel ? this.tracker.duelFly : undefined,
+      finishAt: this.race ? this.tracker.finishAt : undefined,
+      goals: this.football ? { ...this.tracker.goals } : undefined,
+      goalLog: this.football ? this.tracker.goalLog.slice() : undefined,
+      ball: this.football ? this.tracker.ballMean : undefined,
     };
   }
 
@@ -666,7 +770,7 @@ export async function evaluate3d(creature, genome, options) {
 export function evaluate3dSync(creature, genome, options = {}) {
   // 対決：相手の一覧（opponents）があれば、それぞれと戦った平均。
   // 相手は遺伝子だけ（同じ体）か { genome, creature, strength }（別の体。CPU など）
-  if (options.objective === 'duel' && options.opponents && options.opponents.length) {
+  if (VERSUS.includes(options.objective) && options.opponents && options.opponents.length) {
     const results = options.opponents.map((opponent) => evaluate3dSync(creature, genome, { ...options, opponents: null, ...oppOptions(opponent) }));
     return { ...results[0], fitness: results.reduce((a, r) => a + r.fitness, 0) / results.length, matches: results.length };
   }

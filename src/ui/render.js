@@ -178,7 +178,25 @@ export function drawArena(ctx, view, built, opts = {}) {
     for (const t of built.arena.terrain) rect(t, COLORS.ground, COLORS.groundLine);
     for (const f of built.fixtures) rect(f, COLORS.fixture);
     // 旗（目標地点）
-    for (const m of built.arena.markers || []) {
+    // サッカーのゴール（線を越えたら得点。奥に網）
+    const fb = built.arena.football;
+    if (fb) {
+      const h = Math.max(0.6, fb.r * 5);
+      for (const side of [-1, 1]) {
+        const x = view.sx(side * fb.F);
+        const xb = view.sx(side * (fb.F + Math.max(0.3, fb.r * 3)));
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(Math.min(x, xb), view.sy(h), Math.abs(xb - x), view.sy(0) - view.sy(h));
+        ctx.strokeStyle = '#efefef';
+        ctx.lineWidth = 3 * dpr;
+        ctx.beginPath();
+        ctx.moveTo(x, view.sy(0));
+        ctx.lineTo(x, view.sy(h));
+        ctx.lineTo(xb, view.sy(h));
+        ctx.stroke();
+      }
+    }
+    for (const m of fb ? [] : built.arena.markers || []) {
       const x = view.sx(m.x);
       const y0 = view.sy(0);
       const y1 = view.sy(0) - 70 * dpr;

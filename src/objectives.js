@@ -200,6 +200,36 @@ OBJECTIVES.duel = {
   help: '2 体が土俵で向かい合う。相手を土俵（円）の外へ出すか、相手のコアを地面に着けたら勝ち。勝てば 10〜20 点（早いほど高い）に、相手を土俵の外へ飛ばした距離の点（土俵の半径 1 つぶんで 10 点、上限なし。勝負がついたあと 1.5 秒の間に一番遠くまで行った位置で測る）を足す。負ければその負の値。時間切れなら、相手より中心に近いほど 0〜±5 点。相手は、下で形と強さを選ぶ練習相手の CPU と、集団から選んだ 3 体（同じ体。これまでの最強・前の世代の最強・抽選）。その平均が適応度になる。',
 };
 
+// サッカー（2 体とボール。相手は押し出し相撲と同じく練習相手の CPU と集団から選ぶ）
+OBJECTIVES.football = {
+  group: 'versus',
+  label: 'サッカー',
+  short: '得点',
+  unit: '点',
+  arena: true,
+  help: '2 体がボールをはさんで向かい合う。ボールを相手のゴール（右端）に入れたら 1 点で、全員とボールを最初の位置に戻して続ける。点数は 10 ×（得点 − 失点）に、ボールの平均の位置（相手ゴールの線で +5、自分のゴールの線で −5）を足したもの。相手は、下で形と強さを選ぶ練習相手の CPU と、集団から選んだ 3 体。その平均が適応度になる。',
+};
+
+// レース（④ 対戦だけで使う。進化は「前進距離」や地形の目標で）
+OBJECTIVES.race = {
+  group: 'versus',
+  label: 'レース',
+  short: '距離',
+  versusOnly: true,
+  arena: true,
+  help: 'スタートから決まった距離（2D 15m・3D 5m）先のゴールまで走る。重心がゴールの線を越えた時刻で競う。',
+};
+
+/** 2 体で戦う目標（相手の一覧 opponents を使う） */
+export const VERSUS = ['duel', 'football'];
+
+/** サッカーの得点の表示（例「2 − 1」）。entry.footballText で名前を付けられる */
+export function footballText(sim, entry = {}) {
+  const g = sim.tracker.goals;
+  const n = entry.footballText || {};
+  return `${n.a ? n.a + ' ' : ''}${g.a} − ${g.b}${n.b ? ' ' + n.b : ''}`;
+}
+
 /** 対決の結果の表示。entry.duelText で言い換えられる（対戦画面では「青の勝ち」など） */
 export function duelText(sim, entry = {}) {
   const t = { win: '勝ち', lose: '負け', draw: '引き分け', ...(entry.duelText || {}) };
@@ -215,8 +245,8 @@ export const GROUPS = [
   { key: 'versus', label: '対決' },
 ];
 
-/** その次元（'2d' / '3d'）で選べる目標 */
-export const objectivesFor = (dim) => OBJECTIVE_KEYS.filter((k) => !OBJECTIVES[k].only || OBJECTIVES[k].only === dim);
+/** その次元（'2d' / '3d'）の進化で選べる目標（対戦だけで使う目標は除く） */
+export const objectivesFor = (dim) => OBJECTIVE_KEYS.filter((k) => (!OBJECTIVES[k].only || OBJECTIVES[k].only === dim) && !OBJECTIVES[k].versusOnly);
 
 export const unitOf = (k) => (OBJECTIVES[k] && OBJECTIVES[k].unit) || 'm';
 
@@ -255,6 +285,10 @@ export class ScoreTracker {
     this.duelEdge = 0;
     this.duelHow = null; // 'out'（押し出し）| 'down'（転倒）
     this.duelFar = 0; // 負けた側が土俵の中心から一番遠くまで行った距離（勝負がついたあとも DUEL_FOLLOW 秒測る）
+    this.finishAt = -1; // レース：ゴールしたステップ
+    this.goals = { a: 0, b: 0 }; // サッカー：得点（a が自分）
+    this.goalLog = []; // サッカー：[{ step, side }]
+    this.ballSum = 0; // サッカー：ボールの位置の合計（平均を点数に使う）
     this.turn = 0; // 向きの変化の合計（rad、符号つき）
     this.heading = null;
     this.vertical = 0; // 重心の上下の移動量の合計
@@ -324,6 +358,10 @@ export class ScoreTracker {
       this.work = env.work;
       this.eref = env.eref || 1;
     }
+    if (this.arena && this.arena.finish != null && this.finishAt < 0 && com.x - this.start.x >= this.arena.finish) {
+      this.finishAt = this.steps;
+    }
+    if (env && Number.isFinite(env.ball)) this.ballSum += env.ball;
     this.vertical += Math.abs(com.y - this.last.y);
     if (this.objective === 'stop' || this.objective === 'rightup') {
       const tailSteps = Math.round(this.totalSteps / 10) || 1; // 10 秒の試行なら最後の 1 秒
@@ -339,7 +377,18 @@ export class ScoreTracker {
     this.sumRise += rise;
   }
 
-  /** 今の得点（試行途中でも呼べる） */
+  /** サッカー：得点を記録する（side: 'a' 自分 | 'b' 相手） */
+  addGoal(side) {
+    this.goals[side]++;
+    this.goalLog.push({ step: this.steps, side });
+  }
+
+  /** サッカー：ボールの平均の位置（相手ゴールの線で 1、自分のゴールの線で −1） */
+  get ballMean() {
+    const F = this.arena && this.arena.football ? this.arena.football.F : 1;
+    return this.steps ? Math.max(-1, Math.min(1, this.ballSum / this.steps / F)) : 0;
+  }
+
   /** 相手を土俵の外へ飛ばした距離の点（半径 1 つぶんで 10 点） */
   get duelFlyScore() {
     const R = this.arena && this.arena.ring;
@@ -389,6 +438,8 @@ export class ScoreTracker {
         const v = 10 + 10 * Math.max(0, 1 - this.duelAt / Math.max(1, this.totalSteps)) + this.duelFlyScore;
         return this.duelResult === 'win' ? v : -v;
       }
+      case 'football':
+        return 10 * (this.goals.a - this.goals.b) + 5 * this.ballMean;
       case 'backward':
         return s.x - p.x;
       case 'spin':

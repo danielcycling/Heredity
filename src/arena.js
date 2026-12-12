@@ -16,6 +16,9 @@
 //   ring    : 対決の土俵の半径（中心 x=0）。rings は 3D の描画用
 //   flip    : 上下さかさまにして置く（起き上がり）。allowCoreTouch: コアが地面に着いても終わらない
 //   goal    : シュートのゴールの範囲 { x0, x1, y1, d }（x0〜x1、高さ y1 未満、|z| < d/2）
+//   finish  : レースのゴールまでの距離（重心がスタートからこれだけ前へ進んだらゴール）
+//   football: サッカーのフィールド { F, r, W?, g?, depth? }（ゴールの線は x=±F。ボールの半径 r。
+//             3D は幅 ±W の壁で囲み、ゴールの口は |z| < g、ゴールの奥行き depth）
 
 import { Rng } from './rng.js';
 
@@ -50,6 +53,60 @@ export function measure(points) {
 export function duelArena(length, dim) {
   const ring = Math.max(1.5, 2 * length);
   return { ...empty(), ring, allowCoreTouch: true, markers: dim === '2d' ? [{ x: -ring }, { x: ring }] : [], rings: [{ r: ring }] };
+}
+
+/**
+ * サッカーのフィールド。中央にボール、両端にゴール（x=±F）。L・H は大きい方の体の長さと高さ。
+ * 2D：ボールの中心がゴールの線を越えたら得点。3D：周りを壁で囲み、ゴールの口（|z| < g）だけ開ける
+ */
+export function footballArena(L, H, dim) {
+  const r = Math.max(dim === '3d' ? 0.06 : 0.1, 0.25 * H);
+  const F = Math.max(dim === '3d' ? 1 : 2.5, 2 * L);
+  const a = {
+    ...empty(),
+    allowCoreTouch: true,
+    football: { F, r },
+    props: [{ kind: 'ball', x: 0, y: r, r, density: 0.15, damping: 0.3 }],
+    markers: dim === '2d' ? [{ x: -F }, { x: F }] : [],
+  };
+  if (dim === '3d') {
+    const W = Math.max(1, 0.6 * F); // 幅の半分
+    const g = 0.4 * W; // ゴールの口の幅の半分
+    const depth = Math.max(0.3, 4 * r);
+    const hw = Math.max(0.25, 1.2 * H); // 壁の高さ
+    const t = 0.05;
+    const wall = (x, z, w, d) => a.fixtures.push({ x, y: hw / 2, z, w, h: hw, d, glass: true });
+    for (const sz of [-1, 1]) wall(0, sz * (W + t / 2), 2 * F + 2 * t, t); // 横の壁
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) wall(sx * (F + t / 2), (sz * (g + W)) / 2, t, W - g); // ゴールの両わきの壁
+      wall(sx * (F + depth + t / 2), 0, t, 2 * g + 2 * t); // ゴールの奥
+      for (const sz of [-1, 1]) wall(sx * (F + depth / 2), sz * (g + t / 2), depth, t); // ゴールの横
+    }
+    Object.assign(a.football, { W, g, depth });
+  }
+  return a;
+}
+
+/** レースのコース（地形の目標）。flat は何も置かない */
+export const RACE_COURSES = {
+  flat: { label: '平地', objective: null },
+  slope: { label: '坂', objective: 'slope' },
+  bumpy: { label: 'でこぼこ道', objective: 'bumpy' },
+  hurdles: { label: 'ハードル', objective: 'hurdles' },
+  stairs: { label: '階段', objective: 'stairs' },
+};
+/** レースの距離(m)。体の大きさによらず同じ */
+export const RACE_DISTANCE = { '2d': 15, '3d': 5 };
+
+/** 2 体の大きさを合わせる（どちらにも同じコースを作るため、大きい方に合わせる） */
+export function mergeSizes(a, b) {
+  return {
+    front: Math.max(a.front, b.front),
+    back: Math.min(a.back, b.back),
+    length: Math.max(a.length, b.length),
+    height: Math.max(a.height, b.height),
+    width: Math.max(a.width, b.width),
+  };
 }
 
 const DEPTH = 40; // 3D の地形の奥行き

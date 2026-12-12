@@ -1,9 +1,9 @@
 // 1 個体を評価して適応度を返す。観察画面の再生も同じ Simulation を使うので、結果は一致する。
 
 import { PHYSICS, SIM_DEFAULTS, GENES_PER_JOINT } from '../config.js';
-import { buildWorld, buildDuel } from './build.js';
-import { ScoreTracker, DUEL_FOLLOW } from '../objectives.js';
-import { segmentDistance } from '../arena.js';
+import { buildWorld, buildDuel, buildFootball, buildRace, restore } from './build.js';
+import { ScoreTracker, DUEL_FOLLOW, VERSUS } from '../objectives.js';
+import { segmentDistance, RACE_DISTANCE } from '../arena.js';
 
 /**
  * 遺伝子から各モーターの目標角度を計算する。
@@ -23,11 +23,17 @@ export class Simulation {
     this.options = { ...SIM_DEFAULTS, ...options };
     this.creature = creature;
     this.genome = genome;
-    this.duel = this.options.objective === 'duel';
-    this.built = this.duel
-      ? buildDuel(creature, this.options.strength, this.options.env,
-        { creature: this.options.oppCreature, strength: this.options.oppStrength }, this.options.spacing || 1)
-      : buildWorld(creature, this.options.strength, this.options.objective, this.options.env);
+    const o = this.options;
+    this.duel = o.objective === 'duel';
+    this.football = o.objective === 'football';
+    this.race = o.objective === 'race';
+    this.two = this.duel || this.football; // 2 体が同じ世界にいる
+    const opp = { creature: o.oppCreature, strength: o.oppStrength };
+    if (this.duel) this.built = buildDuel(creature, o.strength, o.env, opp, o.spacing || 1);
+    else if (this.football) this.built = buildFootball(creature, o.strength, o.env, opp, o.spacing || 1);
+    else if (this.race) this.built = buildRace(creature, o.strength, o.env, o.course, o.raceDistance || RACE_DISTANCE['2d'], o.raceWith || null);
+    else this.built = buildWorld(creature, o.strength, o.objective, o.env);
+    this.kickoffStep = 0; // サッカー：最後に始めた（得点のあと戻した）ステップ。遺伝子の時計はここから
     this.totalSteps = Math.round(this.options.duration / PHYSICS.dt);
     if (genome.length !== this.built.motors.length * GENES_PER_JOINT) {
       throw new Error(
@@ -37,7 +43,7 @@ export class Simulation {
     const split = (g) => this.built.motors.map((_, i) => g.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
     this.genes = split(genome);
     // 対決の相手の遺伝子（指定がなければ自分と同じ）
-    if (this.duel) {
+    if (this.two) {
       const opp = this.options.opponent || genome;
       const om = this.built.opp.motors;
       if (opp.length !== om.length * GENES_PER_JOINT) throw new Error('相手の遺伝子の長さが合いません');
@@ -86,7 +92,7 @@ export class Simulation {
   /** 1 ステップ進める。終了していたら false */
   step() {
     if (this.done) return false;
-    const t = this.time;
+    const t = (this.stepCount - this.kickoffStep) * PHYSICS.dt;
     const { motors, world } = this.built;
     for (let i = 0; i < motors.length; i++) {
       const m = motors[i];
@@ -97,7 +103,7 @@ export class Simulation {
       else if (speed < -PHYSICS.maxMotorSpeed) speed = -PHYSICS.maxMotorSpeed;
       m.joint.setMotorSpeed(speed);
     }
-    if (this.duel) this.driveMotors(this.built.opp.motors, this.oppGenes, t);
+    if (this.two) this.driveMotors(this.built.opp.motors, this.oppGenes, t);
     this.applyMedium();
     world.step(PHYSICS.dt, PHYSICS.velocityIterations, PHYSICS.positionIterations);
     this.stepCount++;
@@ -122,6 +128,23 @@ export class Simulation {
       && (this.tracker.duelResult === 'draw' || this.tracker.steps - this.tracker.duelAt >= Math.round(DUEL_FOLLOW / PHYSICS.dt))) {
       this.finish();
       return false;
+    }
+    // レース：ゴールしたら終わり
+    if (this.race && this.tracker.finishAt >= 0) {
+      this.finish();
+      return false;
+    }
+    // サッカー：得点したら（延長のゴールデンゴールなら終わり）全員を元の位置に戻して再開
+    if (this.football) {
+      const g = this.goalCheck();
+      if (g) {
+        if (g !== 'out') this.tracker.addGoal(g);
+        if (g !== 'out' && this.options.goldenGoal) {
+          this.finish();
+          return false;
+        }
+        this.kickoff();
+      }
     }
     // 溝や平均台から落ちたら終わり
     const fb = this.built.arena && this.built.arena.fallBelow;
@@ -148,6 +171,20 @@ export class Simulation {
     return true;
   }
 
+  /** サッカー：ボールがゴールに入ったか。'a'（A＝左の得点）| 'b' | null */
+  goalCheck() {
+    const { F } = this.built.arena.football;
+    const x = this.built.props[0].body.getPosition().x;
+    return x > F ? 'a' : x < -F ? 'b' : null;
+  }
+
+  /** サッカー：全員とボールを最初の位置に戻す（遺伝子の時計も最初から） */
+  kickoff() {
+    restore(this.built.initial);
+    this.kickoffStep = this.stepCount;
+    this.fastSteps = 0;
+  }
+
   driveMotors(motors, genes, t) {
     for (let i = 0; i < motors.length; i++) {
       const m = motors[i];
@@ -168,7 +205,7 @@ export class Simulation {
     };
     for (const { body } of this.built.bones) push(body);
     for (const { body } of this.built.props) push(body);
-    if (this.duel) for (const { body } of this.built.opp.bones) push(body);
+    if (this.two) for (const { body } of this.built.opp.bones) push(body);
   }
 
   /** 得点の計算に使う情報：コアの向き、置いた物の位置、体から 1 つ目の物までの最短距離など */
@@ -185,6 +222,7 @@ export class Simulation {
       };
     }
     if (!props.length) return base;
+    if (this.football) base.ball = props[0].body.getPosition().x;
     const pos = props.map((p) => {
       const c = p.body.getPosition();
       // 傾き：0〜π。角度を -π〜π に直して絶対値
@@ -204,7 +242,7 @@ export class Simulation {
   }
 
   checkExplosion() {
-    const all = this.duel ? [...this.built.bones, ...this.built.opp.bones] : this.built.bones;
+    const all = this.two ? [...this.built.bones, ...this.built.opp.bones] : this.built.bones;
     let fast = false;
     for (const { body } of all) {
       const p = body.getPosition();
@@ -273,6 +311,10 @@ export class Simulation {
       duelEdge: this.duel ? this.tracker.duelEdge : undefined,
       duelAt: this.duel ? this.tracker.duelAt : undefined,
       duelFly: this.duel ? this.tracker.duelFly : undefined,
+      finishAt: this.race ? this.tracker.finishAt : undefined,
+      goals: this.football ? { ...this.tracker.goals } : undefined,
+      goalLog: this.football ? this.tracker.goalLog.slice() : undefined,
+      ball: this.football ? this.tracker.ballMean : undefined,
     };
   }
 }
@@ -280,7 +322,7 @@ export class Simulation {
 export function evaluate(creature, genome, options = {}) {
   // 対決：相手の一覧（opponents）があれば、それぞれと戦った平均。
   // 相手は遺伝子だけ（同じ体）か { genome, creature, strength }（別の体。CPU など）
-  if (options.objective === 'duel' && options.opponents && options.opponents.length) {
+  if (VERSUS.includes(options.objective) && options.opponents && options.opponents.length) {
     const results = options.opponents.map((opponent) => new Simulation(creature, genome, { ...options, opponents: null, ...oppOptions(opponent) }).run());
     return { ...results[0], fitness: results.reduce((a, r) => a + r.fitness, 0) / results.length, matches: results.length };
   }

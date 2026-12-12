@@ -1,6 +1,6 @@
 // 目標の説明用の小さな図（SVG）。標準的な大きさの四つ足を仮に置いて、地形や物を描く。
 
-import { arenaFor } from '../arena.js';
+import { arenaFor, footballArena } from '../arena.js';
 import { OBJECTIVES } from '../objectives.js';
 
 const SIZE = { front: 0.5, length: 1, height: 0.8, width: 0.5, core: { x: 0, z: 0, top: 0.68, length: 1, width: 0.16 } };
@@ -41,12 +41,13 @@ function arrow(x1, y1, x2, y2) {
 
 /** 目標の図の SVG 文字列 */
 export function goalDiagram(objective) {
-  const arena = arenaFor(objective, SIZE, '2d');
+  const arena = objective === 'football' ? footballArena(SIZE.length, SIZE.height, '2d') : arenaFor(objective, SIZE, '2d');
   const base = (arena && arena.base) || 0;
   // 高台のコースでも全体が入るよう、縦横比 8:3 のまま広げる
   const y1 = Math.max(2.75, base + 1.6);
   const span = Math.max(8, ((y1 + 0.25) * 8) / 3);
-  const left = objective === 'duel' ? -span / 2 : -1; // 対決は土俵の中心を真ん中に
+  const two = objective === 'duel' || objective === 'football';
+  const left = two ? -span / 2 : -1; // 対決は土俵の中心を真ん中に
   const VIEW = { x0: left, x1: left + span, y0: -0.25, y1 };
   const parts = [];
   // 地面（高台のコースでは溝の底）
@@ -65,14 +66,20 @@ export function goalDiagram(objective) {
     }
   }
   // 起き上がりはさかさまの姿
-  if (objective === 'duel') {
+  if (objective === 'football') {
+    // 両端のゴール（線を越えたら得点）と、ボールをはさんだ 2 体
+    const { F, r } = arena.football;
+    const h = Math.max(0.6, r * 5);
+    for (const sd of [-1, 1]) parts.push(`<polyline points="${f(sd * F)},0 ${f(sd * F)},${f(h)} ${f(sd * (F + 0.4))},${f(h)}" fill="none" stroke="${C.line}" stroke-width="0.06"/>`);
+    parts.push(`<g transform="translate(-1.05 0)">${creature(0)}</g>`, `<g transform="translate(1.05 0) scale(-1 1)">${creature(0, '#e76624')}</g>`);
+  } else if (objective === 'duel') {
     parts.push(`<g transform="translate(-0.65 0)">${creature(0)}</g>`, `<g transform="translate(0.65 0) scale(-1 1)">${creature(0, '#e76624')}</g>`);
   } else {
     parts.push(objective === 'rightup'
       ? `<g transform="translate(0 ${f(base + 0.7)}) scale(1 -1)">${creature(0)}</g>`
       : creature(base));
   }
-  for (const m of (arena && arena.markers) || []) {
+  for (const m of objective === 'football' ? [] : (arena && arena.markers) || []) {
     parts.push(`<line x1="${f(m.x)}" y1="0" x2="${f(m.x)}" y2="1.3" stroke="${C.prop}" stroke-width="0.04"/>
       <polygon points="${f(m.x)},1.3 ${f(m.x + 0.4)},1.15 ${f(m.x)},1.0" fill="${C.prop}"/>`);
   }
@@ -84,6 +91,7 @@ export function goalDiagram(objective) {
     case 'stand': parts.push(arrow(0.8, base + 0.2, 0.8, base + 1.6)); break;
     case 'topple': parts.push(arrow(arena.props[0].x, arena.props[0].y + 0.5, arena.props[0].x + 0.6, 0.25)); break;
     case 'duel': parts.push(arrow(-0.2, 1.1, 1.6, 1.1)); break;
+    case 'football': parts.push(arrow(0.1, 1.2, arena.football.F - 0.1, 1.2)); break;
     case 'backward': parts.push(arrow(0.3, y, -0.95, y)); break;
     case 'spin': {
       const r = 0.45;

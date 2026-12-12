@@ -12,6 +12,7 @@ import { createStorage } from '../storage.js';
 import { motorJoints, emptyCreature3d, sameBody, validate3d, normalize3d } from './creature3d.js';
 import { evaluate3d, initPhysics, buildWorld3d } from './physics3d.js';
 import { Player3D } from './render3d.js';
+import { RACE_CPU, FOOTBALL_CPU } from './cpuSports3d.js';
 import { CPU_DATA } from './cpuData3d.js';
 
 const storage = createStorage({ prefix: 'heredity3d', format: 'heredity3d', normalize: normalize3d });
@@ -163,7 +164,8 @@ const kit = {
   createPool: (size) => new EvalPool(size, { workerUrl: new URL('./evalWorker3d.js', import.meta.url), evaluate: evaluate3d }),
   createPlayer: (canvas, opts) => new Player3D(canvas, opts),
   storage,
-  cpus: CPU_DATA, // CPU の選手（src/cpu.js）
+  cpus: CPU_DATA, // 押し出し相撲の CPU の選手（src/cpu.js）
+  cpuSets: { duel: CPU_DATA, race: RACE_CPU, football: FOOTBALL_CPU }, // 種目ごとの CPU
   normalize: normalize3d,
   async massOf(c) {
     await initPhysics();

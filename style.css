@@ -162,6 +162,8 @@ header .switch:hover { color: var(--text); border-color: #4a535e; }
 #vs-progress { width: 140px; }
 .rules { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--text-2); }
 .rules li { margin: 3px 0; }
+.rules-h { margin: 10px 0 0; font-size: 13px; font-weight: 600; }
+.toolbar label[hidden] { display: none; }
 #screen-versus .stage { min-height: 320px; }
 
 @media (max-width: 820px) {

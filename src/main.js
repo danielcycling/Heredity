@@ -13,6 +13,7 @@ import { EvalPool } from './worker/pool.js';
 import { evaluate } from './physics/simulate.js';
 import { Player } from './ui/player.js';
 import * as storage from './storage.js';
+import { RACE_CPU, FOOTBALL_CPU } from './cpuSports.js';
 import { CPU_DATA } from './cpuData.js';
 
 const state = {
@@ -166,7 +167,8 @@ const kit = {
   createPool: (size) => new EvalPool(size, { workerUrl: new URL('./worker/evalWorker.js', import.meta.url), evaluate }),
   createPlayer: (canvas, opts) => new Player(canvas, opts),
   storage,
-  cpus: CPU_DATA, // CPU の選手（src/cpu.js）
+  cpus: CPU_DATA, // 押し出し相撲の CPU の選手（src/cpu.js）
+  cpuSets: { duel: CPU_DATA, race: RACE_CPU, football: FOOTBALL_CPU }, // 種目ごとの CPU
   normalize,
   massOf: (c) => buildWorld(c).bones.reduce((m, b) => m + b.body.getMass(), 0),
 };

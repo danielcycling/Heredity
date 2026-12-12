@@ -2,7 +2,7 @@
 // 知らない目標や、その次元では使えない目標（2D の平均台など）は既定値に戻す。
 
 import { SIM_DEFAULTS, STRENGTH_RANGE } from './config.js';
-import { objectivesFor } from './objectives.js';
+import { objectivesFor, VERSUS } from './objectives.js';
 import { envOf } from './environments.js';
 import { cpuIdOk, DEFAULT_CPU } from './cpu.js';
 
@@ -18,8 +18,8 @@ export function cleanSimOptions(raw, dim) {
       : SIM_DEFAULTS.strength,
     env: envOf(o).key,
   };
-  // 押し出し相撲の練習相手（CPU の強さと、CPU だけと戦うか）
-  if (out.objective === 'duel') {
+  // 押し出し相撲・サッカーの練習相手（CPU の形と強さ、CPU だけと戦うか）
+  if (VERSUS.includes(out.objective)) {
     out.sparring = cpuIdOk(o.sparring) ? o.sparring : DEFAULT_CPU; // 形:強さ（古い保存は強さだけ）
     out.sparringOnly = o.sparringOnly === true;
   }

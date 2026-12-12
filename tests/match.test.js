@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boutOutcome, playMatch, playMatches, standings, roundRobinPairs, normalizeFighter, boutJob, JUDGE_MARGIN } from '../src/match.js';
+import { boutOutcome, playMatch, playMatches, standings, roundRobinPairs, normalizeFighter, boutJob, JUDGE_MARGIN, raceOutcome } from '../src/match.js';
 import { SAMPLES } from '../src/samples.js';
 import { motorJoints, normalize } from '../src/model/creature.js';
 import { evaluate, Simulation } from '../src/physics/simulate.js';
@@ -129,4 +129,44 @@ test('順位表：勝ち点が同じ 2 人は、きれいな勝ちの数より�
   ]);
   // A・B は 6 点。きれいな勝ちは A が多いが、直接対決で B が上
   assert.deepEqual(rows.map((r) => [r.name, r.points, r.rank]), [['B', 6, 1], ['A', 6, 2], ['C', 4, 3], ['D', 1, 4]]);
+});
+
+test('サッカー：前半・後半の合計得点、同点なら延長（先に 1 点）', async () => {
+  const a = { name: 'a' };
+  const b = { name: 'b' };
+  const seen = [];
+  // いつも左が 2 点、右が 1 点 → 合計 3−3 → 延長は青が左で 1−0
+  const fake = async (jobs) => jobs.map((j) => (seen.push(j), j.options.goldenGoal
+    ? { goals: { a: 1, b: 0 }, goalLog: [{ step: 30, side: 'a' }], steps: 30 }
+    : { goals: { a: 2, b: 1 }, goalLog: [], steps: 1200 }));
+  const [m] = await playMatches([a, b], [[0, 1]], { mode: 'football', duration: 20 }, fake);
+  assert.equal(seen[0].options.objective, 'football');
+  assert.equal(m.result.bouts.length, 3);
+  assert.deepEqual(m.result.bouts[1].goals, { a: 1, b: 2 });
+  assert.equal(seen[2].options.goldenGoal, true);
+  assert.equal(seen[2].options.duration, 30);
+  assert.equal(m.result.winner, 'a');
+  assert.deepEqual(m.result.tb, { a: 0, b: 0 }); // 延長の点は得失点差に数えない
+});
+
+test('レース：先にゴールした方、どちらもゴールしなければ距離で判定', async () => {
+  assert.deepEqual(raceOutcome({ finishAt: 100, steps: 100 }, { finishAt: 120, steps: 120 }), { winner: 'a', how: 'finish', at: 100 });
+  assert.equal(raceOutcome({ finishAt: -1, distance: 9 }, { finishAt: 300, distance: 15 }).winner, 'b');
+  assert.equal(raceOutcome({ finishAt: 100, exploded: true }, { finishAt: -1, distance: 1 }).winner, 'b');
+  assert.equal(raceOutcome({ finishAt: -1, distance: 5 }, { finishAt: -1, distance: 3 }).winner, 'a');
+  assert.equal(raceOutcome({ finishAt: -1, distance: 5 }, { finishAt: -1, distance: 5.01 }).winner, null);
+  const fake = async (jobs) => jobs.map((j) => ({ finishAt: -1, distance: j.creature === 'A' ? 4 : 2, steps: 1800 }));
+  const ms = await playMatches([{ name: 'a', creature: 'A' }, { name: 'b', creature: 'B' }], [[0, 1]], { mode: 'race', duration: 30, course: 'slope' }, fake);
+  assert.equal(ms[0].result.winner, 'a');
+  assert.equal(ms[0].result.bouts[0].course, 'slope');
+});
+
+test('サッカーとレースが実際の物理で最後まで動く（2D）', async () => {
+  const f = [fighter(SAMPLES[0], 1, 'x'), fighter(SAMPLES[1], 2, 'y')];
+  for (const mode of ['football', 'race']) {
+    const ms = await playMatches(f, [[0, 1]], { mode, duration: 3 }, runSync2d);
+    assert.ok(ms[0].result.bouts.length >= 1, mode);
+    const rows = standings(f, ms);
+    assert.equal(rows.length, 2);
+  }
 });

@@ -1,16 +1,19 @@
-// 対戦画面：登録した選手どうしを土俵で戦わせる（1 対 1 と総当たり）。2D / 3D 共通。
+// 対戦画面：登録した選手どうしを戦わせる（1 対 1 と総当たり）。2D / 3D 共通。
+// 種目：押し出し相撲・サッカー・レース（ルールは src/match.js）。
 //
 // kit: {
 //   dim, storage（createStorage の戻り値）, normalize, motorCount(creature),
-//   massOf(creature) → kg（Promise でも可）, createPool(size), createPlayer(canvas, opts), cpus
+//   massOf(creature) → kg（Promise でも可）, createPool(size), createPlayer(canvas, opts),
+//   cpus（押し出し相撲の CPU）, cpuSets（種目 → CPU）
 // }
-// CPU（弱・中・強・最強。src/cpu.js）は組み込みの選手として、いつも名簿の最初に並ぶ（消せない）。
+// CPU（弱・中・強・最強。src/cpu.js）は組み込みの選手として、いつも名簿の最初に並ぶ（消せない）。種目ごとに別の CPU。
 
-import { OBJECTIVES, unitOf } from '../objectives.js';
+import { OBJECTIVES, unitOf, VERSUS } from '../objectives.js';
+import { RACE_COURSES, RACE_DISTANCE } from '../arena.js';
 import { ENVIRONMENTS, ENV_KEYS } from '../environments.js';
 import { defaultWorkerCount } from '../config.js';
 import { cpuFighters, cpuShapes, levelLabel } from '../cpu.js';
-import { playMatches, roundRobinPairs, standings, boutJob, normalizeFighter, HOW_LABEL, MATCH_DEFAULTS, EXTRA } from '../match.js';
+import { playMatches, roundRobinPairs, standings, boutJob, footballJob, raceJob, normalizeFighter, HOW_LABEL, MATCH_DEFAULTS, EXTRA, MODES, MODE_KEYS } from '../match.js';
 
 const BLUE = '#338ced';
 const RED = '#e5484d'; // 赤コーナー（関節のオレンジと見分けやすい赤）
@@ -26,7 +29,7 @@ export function fighterFromRun(run, gen = null) {
   const hist = run.ga.history;
   const so0 = run.simOptions || {};
   const h = gen != null ? hist.find((x) => x.generation === gen)
-    : so0.objective === 'duel' ? hist[hist.length - 1] : run.ga.bestEver;
+    : VERSUS.includes(so0.objective) ? hist[hist.length - 1] : run.ga.bestEver;
   if (!h) return null;
   const so = run.simOptions || {};
   return {
@@ -64,6 +67,21 @@ export class VersusScreen {
     this.player.loop = false;
     new ResizeObserver(() => this.player.draw()).observe(this.$('#vs-canvas'));
 
+    const modeSel = this.$('#vs-mode');
+    modeSel.innerHTML = MODE_KEYS.map((k) => `<option value="${k}">${MODES[k].label}</option>`).join('');
+    modeSel.value = this.settings.mode;
+    modeSel.onchange = () => {
+      this.settings.mode = modeSel.value;
+      this.settings.duration = MODES[modeSel.value].duration; // 種目ごとの標準の時間
+      this.$('#vs-duration').value = this.settings.duration;
+      this.$('#vs-course-label').hidden = modeSel.value !== 'race';
+      this.renderRoster();
+      this.updateStart();
+    };
+    const courseSel = this.$('#vs-course');
+    courseSel.innerHTML = Object.entries(RACE_COURSES).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join('');
+    courseSel.value = this.settings.course;
+    courseSel.onchange = () => { this.settings.course = courseSel.value; };
     const envSel = this.$('#vs-env');
     envSel.innerHTML = ENV_KEYS.map((k) => `<option value="${k}">${ENVIRONMENTS[k].label}</option>`).join('');
     envSel.value = this.settings.env;
@@ -103,16 +121,21 @@ export class VersusScreen {
     });
   }
 
+  /** 今の種目の CPU */
+  cpus() {
+    return (this.kit.cpuSets && this.kit.cpuSets[this.settings.mode]) || (this.settings.mode === 'duel' ? this.kit.cpus : {});
+  }
+
   /** 登録した選手と CPU（名前 → 選手）。CPU と同じ名前の登録は CPU が優先 */
   fighters() {
     const all = { ...this.kit.storage.listFighters() };
-    for (const f of cpuFighters(this.kit.cpus)) all[f.name] = f;
+    for (const f of cpuFighters(this.cpus())) all[f.name] = f;
     return all;
   }
 
   /** 名簿の並び：CPU（弱→最強）、そのあと登録した選手を名前順 */
   sortedNames(all) {
-    const cpu = cpuFighters(this.kit.cpus).map((f) => f.name);
+    const cpu = cpuFighters(this.cpus()).map((f) => f.name);
     return cpu.filter((n) => all[n]).concat(Object.keys(all).filter((n) => !all[n].builtin).sort((a, b) => a.localeCompare(b, 'ja')));
   }
 
@@ -203,14 +226,15 @@ export class VersusScreen {
     const note = names.some((n) => !all[n].builtin) ? ''
       : '<p class="muted">自分の選手は「今の進化の最高を登録」か「選手ファイルを読み込む」で登録できます。「③ 観る」からも、選んだ世代を登録できます。</p>';
     // CPU は形ごとに 1 行。強さごとのチェックで出場させる
-    const cpuRows = cpuShapes(this.kit.cpus).map((sh) => {
-      const fs = sh.levels.map((l) => all[cpuFighters(this.kit.cpus).find((f) => f.shape === sh.id && f.level === l).name]).filter(Boolean);
+    const cpus = this.cpus();
+    const cpuRows = cpuShapes(cpus).map((sh) => {
+      const fs = sh.levels.map((l) => all[cpuFighters(cpus).find((f) => f.shape === sh.id && f.level === l).name]).filter(Boolean);
       if (!fs.length) return '';
       const st = [...new Set(fs.map((f) => `×${Number(f.strength).toFixed(2)}`))].join('・');
       return `<div class="fighter cpu">
         <b>CPU ${esc(sh.name)}</b>
         <span class="cpu-levels">${fs.map((f) => `<label class="check"><input type="checkbox" data-enter="${esc(f.name)}" ${this.entered.has(f.name) ? 'checked' : ''}> ${levelLabel(f.level)}</label>`).join('')}</span>
-        <span class="muted small">組み込みの CPU・筋力 ${st}・モーター ${this.kit.motorCount(fs[0].creature)}・体重 <span data-mass="${esc(fs[0].name)}">…</span></span>
+        <span class="muted small">組み込みの CPU（${MODES[this.settings.mode].label}用）・筋力 ${st}・モーター ${this.kit.motorCount(fs[0].creature)}・体重 <span data-mass="${esc(fs[0].name)}">…</span></span>
       </div>`;
     }).join('');
     box.innerHTML = cpuRows + note + names.filter((n) => !all[n].builtin).map((n) => {
@@ -294,35 +318,64 @@ export class VersusScreen {
 
   renderResults() {
     const { fighters, matches, rows, options } = this.results;
+    const mode = options.mode || 'duel';
     const name = (i) => esc(fighters[i].name);
-    const howText = (b) => (HOW_LABEL[b.how] || '') + (b.fly >= 0.05 ? `（場外へ ${b.fly.toFixed(1)}m）` : '');
+    const color = (side) => (side === 'a' ? BLUE : RED);
+    const winnerText = (m, w) => (w ? `<b style="color:${color(w)}">${name(w === 'a' ? m.i : m.j)}</b> の勝ち` : '引き分け');
+    const sec = (t) => `${t.toFixed(t < 10 ? 2 : 1)}秒`;
+    const howText = (b) => {
+      if (mode === 'race') {
+        const one = (side) => (b.status[side] === 'finish' ? `ゴール ${sec(b.finish[side])}` : `${b.dist[side].toFixed(2)}m${b.status[side] === 'down' ? '（転倒）' : b.status[side] === 'exploded' ? '（爆発）' : b.status[side] === 'fell' ? '（落下）' : ''}`);
+        return `<span style="color:${BLUE}">${one('a')}</span> ／ <span style="color:${RED}">${one('b')}</span>`;
+      }
+      if (mode === 'football') return `${b.goals.a} − ${b.goals.b}${b.golden && b.winner ? '（ゴールデンゴール）' : ''}`;
+      return (HOW_LABEL[b.how] || '') + (b.fly >= 0.05 ? `（場外へ ${b.fly.toFixed(1)}m）` : '');
+    };
+    const tagOf = (bi) => (mode === 'race' ? '' : bi === 2 ? '延長' : mode === 'football' ? (bi === 0 ? '前半' : '後半') : `${bi + 1}本目`);
     const boutRows = (m, mi) => m.result.bouts.map((b, bi) => {
       const L = b.left === 'a' ? m.i : m.j;
       const R = b.left === 'a' ? m.j : m.i;
-      const who = b.winner ? `<b style="color:${b.winner === 'a' ? BLUE : RED}">${name(b.winner === 'a' ? m.i : m.j)}</b> の勝ち` : '引き分け';
-      const tag = bi === 2 ? '延長' : `${bi + 1}本目`;
-      return `<tr><td>${tag}</td><td><span class="dot" style="background:${b.left === 'a' ? BLUE : RED}"></span>${name(L)}（左） vs ${name(R)}</td>
-        <td>${who}</td><td>${howText(b)}</td><td>${b.time.toFixed(1)}秒</td>
+      const who = mode === 'race'
+        ? `<span class="dot" style="background:${BLUE}"></span>${name(m.i)} vs <span class="dot" style="background:${RED}"></span>${name(m.j)}`
+        : `<span class="dot" style="background:${color(b.left)}"></span>${name(L)}（左） vs ${name(R)}`;
+      return `<tr>${mode === 'race' ? '' : `<td>${tagOf(bi)}</td>`}<td>${who}</td>
+        <td>${winnerText(m, b.winner)}</td><td>${howText(b)}</td><td>${mode === 'race' && b.how === 'judge' ? '時間切れ' : sec(b.time)}</td>
         <td><button data-match="${mi}" data-bout="${bi}">見る</button></td></tr>`;
     }).join('');
     const env = ENVIRONMENTS[options.env];
-    const cond = `環境：${env ? env.label : options.env}・1 本 ${options.duration} 秒（延長は間合い ${EXTRA.spacing} 倍・${options.duration * EXTRA.duration} 秒）`;
+    const envText = `環境：${env ? env.label : options.env}`;
+    const cond = mode === 'race'
+      ? `${envText}・コース：${(RACE_COURSES[options.course] || RACE_COURSES.flat).label}・${RACE_DISTANCE[this.kit.dim]}m・制限 ${options.duration} 秒（重心がゴールの線を越えたらゴール。どちらもゴールしなければ進んだ距離で判定）`
+      : mode === 'football'
+        ? `${envText}・前半・後半 各 ${options.duration} 秒（同点なら延長：間合い ${EXTRA.spacing} 倍・${options.duration * EXTRA.duration} 秒・先に 1 点取った方の勝ち）`
+        : `${envText}・1 本 ${options.duration} 秒（延長は間合い ${EXTRA.spacing} 倍・${options.duration * EXTRA.duration} 秒）`;
+    // 試合の結果の数字：相撲は勝った本数、サッカーは得点（延長を含めない）、レースはなし
+    const score = (m) => {
+      if (mode === 'race') return '';
+      if (mode === 'football') {
+        const g = m.result.bouts.slice(0, 2).reduce((t, b) => ({ a: t.a + b.goals.a, b: t.b + b.goals.b }), { a: 0, b: 0 });
+        return `（${g.a}−${g.b}${m.result.bouts.length > 2 ? '・延長' : ''}）`;
+      }
+      return `（${m.result.wins.a}−${m.result.wins.b}）`;
+    };
+    const tbLabel = { duel: '押出・転倒勝ち', football: '得失点差', race: 'ゴール勝ち' }[mode];
+    const tbNote = { duel: '押し出し・転倒で勝った本数', football: '得失点差（延長を除く）', race: 'ゴールして勝った数' }[mode];
     let html = '';
     if (matches.length === 1) {
       const m = matches[0];
       const w = m.result.winner;
-      html += `<h3>${w ? `<span style="color:${w === 'a' ? BLUE : RED}">${name(w === 'a' ? m.i : m.j)}</span> の勝ち（${Math.max(m.result.wins.a, m.result.wins.b)}−${Math.min(m.result.wins.a, m.result.wins.b)}）` : `引き分け（${m.result.wins.a}−${m.result.wins.b}）`}</h3>
-        <p class="muted small">青：${name(m.i)} ／ 赤：${name(m.j)}　${cond}</p>
+      html += `<h3>${w ? `<span style="color:${color(w)}">${name(w === 'a' ? m.i : m.j)}</span> の勝ち` : '引き分け'}${score(m)}</h3>
+        <p class="muted small">${MODES[mode].label}　青：${name(m.i)} ／ 赤：${name(m.j)}　${cond}</p>
         <table class="vs-table"><tbody>${boutRows(m, 0)}</tbody></table>`;
     } else {
-      html += `<h3>順位表</h3><p class="muted small">${cond}。勝ち 3・引き分け 1・負け 0 点。同点なら 直接対決 → 押し出し・転倒で勝った本数。</p>
-        <table class="vs-table"><thead><tr><th>順位</th><th>選手</th><th>勝ち点</th><th>勝</th><th>分</th><th>負</th><th>押出・転倒勝ち</th></tr></thead><tbody>
-        ${rows.map((r) => `<tr><td>${r.rank}</td><td>${name(r.idx)}</td><td><b>${r.points}</b></td><td>${r.win}</td><td>${r.draw}</td><td>${r.lose}</td><td>${r.clean}</td></tr>`).join('')}
+      html += `<h3>順位表（${MODES[mode].label}）</h3><p class="muted small">${cond}。勝ち 3・引き分け 1・負け 0 点。同点なら 直接対決 → ${tbNote}。</p>
+        <table class="vs-table"><thead><tr><th>順位</th><th>選手</th><th>勝ち点</th><th>勝</th><th>分</th><th>負</th><th>${tbLabel}</th></tr></thead><tbody>
+        ${rows.map((r) => `<tr><td>${r.rank}</td><td>${name(r.idx)}</td><td><b>${r.points}</b></td><td>${r.win}</td><td>${r.draw}</td><td>${r.lose}</td><td>${mode === 'football' && r.clean > 0 ? '+' : ''}${r.clean}</td></tr>`).join('')}
         </tbody></table>
         <h3>試合</h3>
         ${matches.map((m, mi) => {
           const w = m.result.winner;
-          return `<details class="vs-match"><summary><span class="dot" style="background:${BLUE}"></span>${name(m.i)} vs <span class="dot" style="background:${RED}"></span>${name(m.j)} — ${w ? `<b>${name(w === 'a' ? m.i : m.j)}</b> の勝ち` : '引き分け'}（${m.result.wins.a}−${m.result.wins.b}）</summary>
+          return `<details class="vs-match"><summary><span class="dot" style="background:${BLUE}"></span>${name(m.i)} vs <span class="dot" style="background:${RED}"></span>${name(m.j)} — ${w ? `<b>${name(w === 'a' ? m.i : m.j)}</b> の勝ち` : '引き分け'}${score(m)}</summary>
             <table class="vs-table"><tbody>${boutRows(m, mi)}</tbody></table></details>`;
         }).join('')}`;
     }
@@ -333,25 +386,46 @@ export class VersusScreen {
   async watch(mi, bi, autoplay = true) {
     if (!this.results) return;
     const { fighters, matches, options } = this.results;
+    const mode = options.mode || 'duel';
     const m = matches[mi];
     const b = m && m.result.bouts[bi];
     if (!b) return;
-    const [Li, Ri] = b.left === 'a' ? [m.i, m.j] : [m.j, m.i];
-    const L = fighters[Li];
-    const R = fighters[Ri];
-    const job = boutJob(L, R, { env: options.env, duration: b.duration, spacing: b.spacing });
-    const leftColor = b.left === 'a' ? BLUE : RED;
-    const rightColor = b.left === 'a' ? RED : BLUE;
-    this.$('#vs-now').textContent = `${bi === 2 ? '延長' : `${bi + 1}本目`}：${L.name}（左） vs ${R.name}（右）`;
-    await this.player.load([{
-      creature: job.creature,
-      genome: job.genome,
-      options: job.options,
-      label: `${L.name} vs ${R.name}`,
-      color: leftColor,
-      oppColor: rightColor,
-      duelText: { win: `${L.name}の勝ち`, lose: `${R.name}の勝ち` },
-    }]);
+    let entries;
+    if (mode === 'race') {
+      // 2 体は別々の世界で走る。並べて描く
+      const [A, B] = [fighters[m.i], fighters[m.j]];
+      const opts = { env: options.env, duration: b.duration, course: b.course };
+      const ja = raceJob(A, B, opts);
+      const jb = raceJob(B, A, opts);
+      this.$('#vs-now').textContent = `レース：${A.name} vs ${B.name}`;
+      const offsetZ = this.kit.dim === '3d' ? 0.8 : 0;
+      entries = [
+        { ...ja, label: A.name, color: BLUE, versus: true },
+        { ...jb, label: B.name, color: RED, versus: true, solid: true, offsetZ },
+      ];
+    } else {
+      const [Li, Ri] = b.left === 'a' ? [m.i, m.j] : [m.j, m.i];
+      const L = fighters[Li];
+      const R = fighters[Ri];
+      const job = mode === 'football'
+        ? footballJob(L, R, { env: options.env, duration: b.duration, spacing: b.spacing, goldenGoal: b.golden })
+        : boutJob(L, R, { env: options.env, duration: b.duration, spacing: b.spacing });
+      const leftColor = b.left === 'a' ? BLUE : RED;
+      const rightColor = b.left === 'a' ? RED : BLUE;
+      const tag = bi === 2 ? '延長' : mode === 'football' ? (bi === 0 ? '前半' : '後半') : `${bi + 1}本目`;
+      this.$('#vs-now').textContent = `${tag}：${L.name}（左） vs ${R.name}（右）`;
+      entries = [{
+        creature: job.creature,
+        genome: job.genome,
+        options: job.options,
+        label: `${L.name} vs ${R.name}`,
+        color: leftColor,
+        oppColor: rightColor,
+        versus: true,
+        ...(mode === 'football' ? { footballText: {} } : { duelText: { win: `${L.name}の勝ち`, lose: `${R.name}の勝ち` } }),
+      }];
+    }
+    await this.player.load(entries);
     this.player.speed = Number(this.$('#vs-speed').value);
     if (autoplay) {
       this.player.play();
