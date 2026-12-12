@@ -1,6 +1,8 @@
 // 3D 描画（Three.js）：シーン、軌道カメラ、生き物の表示、再生部品 Player3D。
 
 import { OBJECTIVES, unitOf, duelText, footballText } from '../objectives.js';
+import { contestText, contestSpan } from '../contest.js';
+import { royaleText } from '../royale.js';
 import { PHYSICS } from '../config.js';
 import * as THREE from '../../vendor/three/three.module.js';
 import { Simulation3D, initPhysics, boneTransform, jointWorldPosition } from './physics3d.js';
@@ -249,6 +251,17 @@ export class CreatureView {
     this.extraMat = [];
     this.propMeshes = [];
     this.swingMeshes = [];
+    this.ropeLine = null;
+    if (built.rope && statics) {
+      // 綱引きの綱
+      const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+      const m = new THREE.LineBasicMaterial({ color: 0xd8c08a });
+      this.extraGeo.push(g);
+      this.extraMat.push(m);
+      this.ropeLine = new THREE.Line(g, m);
+      this.ropeLine.frustumCulled = false;
+      this.group.add(this.ropeLine);
+    }
     if (built.arena) {
       const geo = (g) => (this.extraGeo.push(g), g);
       const mk = (c, o = {}) => {
@@ -289,12 +302,15 @@ export class CreatureView {
         // 旗（目標地点）
         const flagMat = mk(COLORS3D.prop);
         for (const mk2 of built.arena.markers || []) {
-          const pole = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.015, 0.015, 1.2, 8)), flagMat);
-          pole.position.set(mk2.x, 0.6, 0);
-          pole.castShadow = true;
-          const flag = new THREE.Mesh(geo(new THREE.BoxGeometry(0.35, 0.22, 0.01)), flagMat);
-          flag.position.set(mk2.x + 0.18, 1.08, 0);
-          this.group.add(pole, flag);
+          // line: 地面の線だけ（綱引き・陣取り。旗は 2 体の間で邪魔になる）
+          if (!mk2.line) {
+            const pole = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.015, 0.015, 1.2, 8)), flagMat);
+            pole.position.set(mk2.x, 0.6, 0);
+            pole.castShadow = true;
+            const flag = new THREE.Mesh(geo(new THREE.BoxGeometry(0.35, 0.22, 0.01)), flagMat);
+            flag.position.set(mk2.x + 0.18, 1.08, 0);
+            this.group.add(pole, flag);
+          }
           // 地面の線
           const line = new THREE.Mesh(geo(new THREE.BoxGeometry(0.03, 0.004, 3)), flagMat);
           line.position.set(mk2.x, 0.002, 0);
@@ -315,6 +331,14 @@ export class CreatureView {
   }
 
   update() {
+    if (this.ropeLine) {
+      const pa = boneTransform(this.built.rope.a).pos;
+      const pb = boneTransform(this.built.rope.b).pos;
+      const arr = this.ropeLine.geometry.attributes.position;
+      arr.setXYZ(0, pa.x, pa.y, pa.z);
+      arr.setXYZ(1, pb.x, pb.y, pb.z);
+      arr.needsUpdate = true;
+    }
     this.swingMeshes.forEach((m, i) => {
       const q = this.built.swings[i].body.rotation();
       m.quaternion.set(q.x, q.y, q.z, q.w);
@@ -408,6 +432,10 @@ export class Player3D {
     // 対決の相手（ふだんはオレンジ）
     this.sims.forEach((s, i) => {
       if (s.built.opp) this.views.push(new CreatureView(this.stage.scene, s.built.opp, { color: hex(this.entries[i].oppColor, COLORS3D.ghost), tint: 0.3 }));
+      // バトルロイヤルのほかの選手
+      (s.built.others || []).forEach((b, k) => {
+        this.views.push(new CreatureView(this.stage.scene, b, { color: hex((this.entries[i].royaleColors || [])[k + 1], COLORS3D.ghost), tint: 0.3, statics: false }));
+      });
     });
     this.acc = 0;
     this.holdFrames = 0;
@@ -416,12 +444,13 @@ export class Player3D {
       // 生き物の大きさに合わせて、見る高さと距離を決める
       const ys = this.sims[0].built.bones.map((bn) => bn.body.translation().y + bn.localPos.y);
       const height = Math.max(0.3, Math.max(...ys) - Math.min(...ys) + 0.3);
-      const two = this.sims[0].two;
+      const two = this.sims[0].two || this.sims[0].royale; // 何体かが同じ土俵（中心を見る）
       this.orbit.target.set(two ? 0 : c.x, c.y, two ? 0 : c.z);
       this.orbit.dist = Math.max(2.4, height * 2.4);
       // 対決は土俵全体が見えるくらい離れる
       const arena = this.sims[0].built.arena;
-      const ring = this.sims[0].duel && arena ? arena.ring : this.sims[0].football && arena ? arena.football.F + arena.football.depth : 0;
+      const s0 = this.sims[0];
+      const ring = !arena ? 0 : s0.duel || s0.royale ? arena.ring : s0.football ? arena.football.F + arena.football.depth : contestSpan(arena);
       if (ring) this.orbit.dist = Math.max(this.orbit.dist, ring * 1.8);
       this.baseDist = this.orbit.dist;
       this.orbit.update();
@@ -498,6 +527,9 @@ export class Player3D {
           c.x = (c.x + b.x) / 2;
           c.z = (c.z + b.z) / 2;
         }
+      } else if (main.royale) {
+        c.x = 0; // バトルロイヤルは土俵の中心を見る
+        c.z = 0;
       } else if (main.race && this.sims[1]) {
         // レースは 2 体の真ん中（2 体目は横にずらして描いている）
         const o = this.sims[1].centerOfMass();
@@ -522,7 +554,7 @@ export class Player3D {
     this.label.innerHTML = main
       ? this.sims.map((s, i) => {
           const e = this.entries[i];
-          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? duelText(s, e) : '', s.football ? footballText(s, e) : '', s.race && s.tracker.finishAt >= 0 ? `ゴール ${(s.tracker.finishAt * PHYSICS.dt).toFixed(2)}秒` : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
+          const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? duelText(s, e) : '', s.football ? footballText(s, e) : '', s.contest ? contestText(s, PHYSICS.dt, e) : '', s.royale ? royaleText(s) : '', s.race && s.tracker.finishAt >= 0 ? `ゴール ${(s.tracker.finishAt * PHYSICS.dt).toFixed(2)}秒` : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
           const color = i === 0 || e.solid ? e.color || '#338ced' : '#e76624';
           if (e.duelText || e.versus) return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒${s.race ? `　${s.distance.toFixed(2)}m` : ''}${flags ? `（${flags}）` : ''}</div>`;
           return `<div><span class="dot" style="background:${color}"></span>${e.label || ''}　${s.time.toFixed(1)}秒　${OBJECTIVES[s.tracker.objective].short} ${s.score.toFixed(2)}${unitOf(s.tracker.objective)}${s.done ? `　→ 適応度 ${s.fitness.toFixed(2)}` : ''}${flags ? `（${flags}）` : ''}</div>`;

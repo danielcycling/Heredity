@@ -11,12 +11,21 @@
 import { OBJECTIVES, unitOf, VERSUS } from '../objectives.js';
 import { RACE_COURSES, RACE_DISTANCE } from '../arena.js';
 import { ENVIRONMENTS, ENV_KEYS } from '../environments.js';
-import { defaultWorkerCount } from '../config.js';
+import { defaultWorkerCount, PHYSICS } from '../config.js';
 import { cpuFighters, cpuShapes, levelLabel } from '../cpu.js';
-import { playMatches, roundRobinPairs, standings, boutJob, footballJob, raceJob, normalizeFighter, HOW_LABEL, MATCH_DEFAULTS, EXTRA, MODES, MODE_KEYS } from '../match.js';
+import { ROYALE_MIN, ROYALE_MAX } from '../royale.js';
+import { playRoyale, royaleJob, playMatches, roundRobinPairs, standings, boutJob, footballJob, raceJob, craceJob, normalizeFighter, HOW_LABEL, MATCH_DEFAULTS, EXTRA, MODES, MODE_KEYS } from '../match.js';
 
+const CONTEST_RULE = {
+  tug: '背中合わせで綱を引き合い、綱の真ん中を線まで引き込んだら勝ち。時間切れは綱の位置で判定',
+  hill: '台の上で相手より真ん中に近い間が「王様」。王様の時間が長い方の勝ち（差が小さければ真ん中への近さで判定）',
+  territory: '終わったとき相手の陣地にあるボールが多い方の勝ち（同じならボールの平均の位置で判定）',
+};
+
+const COURSE_MODES = ['race', 'crace']; // コースを選ぶ種目
 const BLUE = '#338ced';
 const RED = '#e5484d'; // 赤コーナー（関節のオレンジと見分けやすい赤）
+const ROYALE_COLORS = [BLUE, RED, '#2fb344', '#a371f7']; // バトルロイヤルの選手の色（選手の順）
 const MAX_PLAYERS = 8;
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -74,7 +83,7 @@ export class VersusScreen {
       this.settings.mode = modeSel.value;
       this.settings.duration = MODES[modeSel.value].duration; // 種目ごとの標準の時間
       this.$('#vs-duration').value = this.settings.duration;
-      this.$('#vs-course-label').hidden = modeSel.value !== 'race';
+      this.$('#vs-course-label').hidden = !COURSE_MODES.includes(modeSel.value);
       this.renderRoster();
       this.updateStart();
     };
@@ -271,6 +280,15 @@ export class VersusScreen {
   updateStart() {
     const n = this.entered.size;
     const btn = this.$('#vs-start');
+    if (this.settings.mode === 'royale') {
+      // バトルロイヤルは 3〜4 人が同時に
+      const ok = n >= ROYALE_MIN && n <= ROYALE_MAX;
+      btn.disabled = this.running || !ok;
+      btn.textContent = this.running ? '計算中…' : ok ? `バトルロイヤル開始（${n} 人・${n} 回）` : 'バトルロイヤル開始';
+      this.$('#vs-hint').hidden = ok;
+      this.$('#vs-hint').textContent = ok ? '' : `バトルロイヤルは ${ROYALE_MIN}〜${ROYALE_MAX} 人にチェックを入れてください（いまは ${n} 人）。`;
+      return;
+    }
     btn.disabled = this.running || n < 2;
     btn.textContent = this.running ? '計算中…' : n === 2 ? '試合開始（1 対 1）' : n > 2 ? `総当たり開始（${n} 人・${(n * (n - 1)) / 2} 試合）` : '試合開始';
     this.$('#vs-hint').hidden = n >= 2;
@@ -297,8 +315,21 @@ export class VersusScreen {
     prog.value = 0;
     if (!this.pool) this.pool = this.kit.createPool(defaultWorkerCount());
     try {
-      const pairs = roundRobinPairs(fighters.length);
       const options = { ...this.settings };
+      if (options.mode === 'royale') {
+        const royale = await playRoyale(fighters, options, (jobs) => this.pool.runBouts(jobs), (done, total) => {
+          prog.max = total;
+          prog.value = done;
+        });
+        this.results = { fighters, royale, options };
+        this.renderResults();
+        this.watch(0, 0, false);
+        prog.hidden = true;
+        this.running = false;
+        this.updateStart();
+        return;
+      }
+      const pairs = roundRobinPairs(fighters.length);
       const matches = await playMatches(fighters, pairs, options, (jobs) => this.pool.runBouts(jobs), (done, total) => {
         prog.max = total;
         prog.value = done;
@@ -316,7 +347,29 @@ export class VersusScreen {
     this.updateStart();
   }
 
+  /** バトルロイヤルの結果（順位表と、回ごとの順位） */
+  renderRoyale() {
+    const { fighters, royale, options } = this.results;
+    const name = (i) => esc(fighters[i].name);
+    const dot = (i) => `<span class="dot" style="background:${ROYALE_COLORS[i]}"></span>`;
+    const env = ENVIRONMENTS[options.env];
+    const howOf = { out: '場外', down: '転倒' };
+    const rows = royale.rows;
+    let html = `<h3>${rows[0].rank === 1 && (!rows[1] || rows[1].rank > 1) ? `${dot(rows[0].idx)}${name(rows[0].idx)} の優勝` : '同点の優勝'}</h3>
+      <p class="muted small">バトルロイヤル　環境：${env ? env.label : options.env}・1 回 ${options.duration} 秒・${fighters.length} 回（立ち位置を 1 つずつずらす）。土俵の外へ出るか、コアが地面に着いたら脱落。あとまで残った方が上の順位（時間切れで残った体は土俵の中心に近い順）。順位の点は自分より下の人数。</p>
+      <table class="vs-table"><thead><tr><th>順位</th><th>選手</th><th>点</th><th>1 位</th><th>各回の順位</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td>${r.rank}</td><td>${dot(r.idx)}${name(r.idx)}</td><td><b>${r.points}</b></td><td>${r.firsts}</td><td>${r.ranks.join('・')}</td></tr>`).join('')}
+      </tbody></table><h3>各回</h3><table class="vs-table"><tbody>`;
+    royale.rounds.forEach((rd, ri) => {
+      const order = fighters.map((_, i) => i).sort((a, b) => rd.ranks[a] - rd.ranks[b]);
+      const cell = order.map((i) => `${rd.ranks[i]}位 ${dot(i)}${name(i)}${rd.out[i] != null ? `<span class="muted small">（${howOf[rd.how[i]] || '脱落'} ${rd.out[i].toFixed(1)}秒）</span>` : ''}`).join('<br>');
+      html += `<tr><td>${ri + 1}回目</td><td>${cell}</td><td>${rd.exploded ? '物理が破綻（全員同順位）' : `${rd.time.toFixed(1)}秒`}</td><td><button data-match="${ri}" data-bout="0">見る</button></td></tr>`;
+    });
+    this.$('#vs-result').innerHTML = html + '</tbody></table>';
+  }
+
   renderResults() {
+    if (this.results.royale) return this.renderRoyale();
     const { fighters, matches, rows, options } = this.results;
     const mode = options.mode || 'duel';
     const name = (i) => esc(fighters[i].name);
@@ -333,6 +386,21 @@ export class VersusScreen {
         const v = Math.round(b.ball.a * 100);
         return `${b.goals.a} − ${b.goals.b}${b.golden && b.winner ? '（ゴールデンゴール）' : ''}<span class="muted small">　支配 ${v > 0 ? '青' : v < 0 ? '赤' : '—'}${v ? ` ${Math.abs(v)}%` : ''}</span>`;
       }
+      if (b.race) {
+        // 障害物レース（2 体同時）
+        const one = (side) => (b.race[side].finish != null ? `ゴール ${sec(b.race[side].finish)}` : `${b.race[side].dist.toFixed(2)}m`);
+        return `${HOW_LABEL[b.how] || ''}<span class="muted small">　<span style="color:${BLUE}">${one('a')}</span> ／ <span style="color:${RED}">${one('b')}</span></span>`;
+      }
+      if (b.contest) {
+        // 綱引き・ヒル・陣取り：左から見た記録を青・赤に直す
+        const c = b.contest;
+        const [ka, kb] = c.left === 'a' ? [c.kingA, c.kingB] : [c.kingB, c.kingA];
+        const [na, nb] = c.left === 'a' ? [c.balls.a, c.balls.b] : [c.balls.b, c.balls.a];
+        const detail = mode === 'hill'
+          ? `王様 <span style="color:${BLUE}">${sec(ka * PHYSICS.dt)}</span> − <span style="color:${RED}">${sec(kb * PHYSICS.dt)}</span>`
+          : mode === 'territory' ? `相手の陣地のボール <span style="color:${BLUE}">${na}</span> − <span style="color:${RED}">${nb}</span>` : '';
+        return `${HOW_LABEL[b.how] || ''}${detail ? `<span class="muted small">　${detail}</span>` : ''}`;
+      }
       return (HOW_LABEL[b.how] || '') + (b.fly >= 0.05 ? `（場外へ ${b.fly.toFixed(1)}m）` : '');
     };
     const tagOf = (bi) => (mode === 'race' ? '' : bi === 2 ? '延長' : mode === 'football' ? (bi === 0 ? '前半' : '後半') : `${bi + 1}本目`);
@@ -348,11 +416,13 @@ export class VersusScreen {
     }).join('');
     const env = ENVIRONMENTS[options.env];
     const envText = `環境：${env ? env.label : options.env}`;
-    const cond = mode === 'race'
+    const cond = mode === 'crace'
+      ? `${envText}・コース：${(RACE_COURSES[options.course] || RACE_COURSES.flat).label}・${RACE_DISTANCE[this.kit.dim]}m・制限 ${options.duration} 秒。2 体が同じコースを同時に走る（ぶつかり合う。${this.kit.dim === '3d' ? '横に並んで' : '1 本目は青が前、2 本目は赤が前から'}スタート）。先にゴールした方の勝ち（延長は間を広げて ${options.duration * EXTRA.duration} 秒）`
+      : mode === 'race'
       ? `${envText}・コース：${(RACE_COURSES[options.course] || RACE_COURSES.flat).label}・${RACE_DISTANCE[this.kit.dim]}m・制限 ${options.duration} 秒（重心がゴールの線を越えたらゴール。どちらもゴールしなければ進んだ距離で判定）`
       : mode === 'football'
         ? `${envText}・前半・後半 各 ${options.duration} 秒（同点なら延長：間合い ${EXTRA.spacing} 倍・${options.duration * EXTRA.duration} 秒・先に 1 点取った方の勝ち。延長も 0−0 なら、ボールが平均してどちらの陣地にあったかで判定）`
-        : `${envText}・1 本 ${options.duration} 秒（延長は間合い ${EXTRA.spacing} 倍・${options.duration * EXTRA.duration} 秒）`;
+        : `${envText}・1 本 ${options.duration} 秒（延長は${mode === 'duel' || mode === 'tug' ? `間合い ${EXTRA.spacing} 倍・` : ''}${options.duration * EXTRA.duration} 秒）${CONTEST_RULE[mode] ? `。${CONTEST_RULE[mode]}` : ''}`;
     // 試合の結果の数字：相撲は勝った本数、サッカーは得点（延長を含めない）、レースはなし
     const score = (m) => {
       if (mode === 'race') return '';
@@ -362,8 +432,8 @@ export class VersusScreen {
       }
       return `（${m.result.wins.a}−${m.result.wins.b}）`;
     };
-    const tbLabel = { duel: '押出・転倒勝ち', football: '得失点差', race: 'ゴール勝ち' }[mode];
-    const tbNote = { duel: '押し出し・転倒で勝った本数', football: '得失点差（延長を除く）', race: 'ゴールして勝った数' }[mode];
+    const tbLabel = { duel: '押出・転倒勝ち', football: '得失点差', race: 'ゴール勝ち' }[mode] || '判定なしの勝ち';
+    const tbNote = { duel: '押し出し・転倒で勝った本数', football: '得失点差（延長を除く）', race: 'ゴールして勝った数' }[mode] || '判定でなく勝った本数';
     let html = '';
     if (matches.length === 1) {
       const m = matches[0];
@@ -389,13 +459,19 @@ export class VersusScreen {
   /** 取組を再生する */
   async watch(mi, bi, autoplay = true) {
     if (!this.results) return;
-    const { fighters, matches, options } = this.results;
+    const { fighters, matches, options, royale } = this.results;
     const mode = options.mode || 'duel';
-    const m = matches[mi];
-    const b = m && m.result.bouts[bi];
-    if (!b) return;
     let entries;
-    if (mode === 'race') {
+    const m = matches && matches[mi];
+    const b = m && m.result.bouts[bi];
+    if (royale) {
+      const rd = royale.rounds[mi];
+      if (!rd) return;
+      const job = royaleJob(fighters, rd.slots, { env: options.env, duration: rd.duration });
+      this.$('#vs-now').textContent = `${mi + 1}回目：${fighters.map((f) => f.name).join(' ・ ')}`;
+      entries = [{ ...job, label: `バトルロイヤル ${mi + 1}回目`, color: ROYALE_COLORS[0], royaleColors: ROYALE_COLORS, royaleNames: fighters.map((f) => f.name), versus: true }];
+    } else if (!b) return;
+    else if (mode === 'race') {
       // 2 体は別々の世界で走る。並べて描く
       const [A, B] = [fighters[m.i], fighters[m.j]];
       const opts = { env: options.env, duration: b.duration, course: b.course };
@@ -411,9 +487,11 @@ export class VersusScreen {
       const [Li, Ri] = b.left === 'a' ? [m.i, m.j] : [m.j, m.i];
       const L = fighters[Li];
       const R = fighters[Ri];
-      const job = mode === 'football'
+      const job = mode === 'crace'
+        ? craceJob(L, R, { env: options.env, duration: b.duration, spacing: b.spacing, course: b.course })
+        : mode === 'football'
         ? footballJob(L, R, { env: options.env, duration: b.duration, spacing: b.spacing, goldenGoal: b.golden })
-        : boutJob(L, R, { env: options.env, duration: b.duration, spacing: b.spacing });
+        : boutJob(L, R, { env: options.env, duration: b.duration, spacing: b.spacing, mode });
       const leftColor = b.left === 'a' ? BLUE : RED;
       const rightColor = b.left === 'a' ? RED : BLUE;
       const tag = bi === 2 ? '延長' : mode === 'football' ? (bi === 0 ? '前半' : '後半') : `${bi + 1}本目`;

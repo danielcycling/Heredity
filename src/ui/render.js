@@ -181,6 +181,17 @@ export function drawArena(ctx, view, built, opts = {}) {
       rect({ ...s, x: p.x, y: p.y, angle: s.body.getAngle() }, COLORS.ground, COLORS.groundLine);
     }
     for (const f of built.fixtures) rect(f, COLORS.fixture);
+    // 綱引きの綱
+    if (built.rope) {
+      const pa = built.rope.getAnchorA();
+      const pb = built.rope.getAnchorB();
+      ctx.strokeStyle = '#d8c08a';
+      ctx.lineWidth = 3 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(view.sx(pa.x), view.sy(pa.y));
+      ctx.lineTo(view.sx(pb.x), view.sy(pb.y));
+      ctx.stroke();
+    }
     // 旗（目標地点）
     // サッカーのゴール（線を越えたら得点。奥に網）
     const fb = built.arena.football;

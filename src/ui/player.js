@@ -2,6 +2,8 @@
 // 主役 1 体＋比較用のゴースト 1 体まで。
 
 import { OBJECTIVES, unitOf, duelText, footballText } from '../objectives.js';
+import { contestText, contestSpan } from '../contest.js';
+import { royaleText } from '../royale.js';
 import { Simulation } from '../physics/simulate.js';
 import { PHYSICS } from '../config.js';
 import { drawBackground, drawCreature, drawArena, makeView, COLORS, mixColor } from './render.js';
@@ -40,7 +42,7 @@ export class Player {
     this.holdFrames = 0;
     if (this.sims[0]) {
       const c = this.sims[0].centerOfMass();
-      this.camera.x = this.sims[0].two ? 0 : c.x;
+      this.camera.x = this.sims[0].two || this.sims[0].royale ? 0 : c.x;
       this.camera.y = Math.max(0, c.y - 2);
     }
     this.draw();
@@ -108,11 +110,11 @@ export class Player {
     // 対決は土俵全体が入るように縮める（狭い画面のとき）
     // サッカーは両方のゴールが入るように
     const arena = main && main.built.arena;
-    const ring = main && main.duel && arena ? arena.ring : main && main.football && arena ? arena.football.F + 0.6 : 0;
+    const ring = main && arena ? (main.duel || main.royale ? arena.ring : main.football ? arena.football.F + 0.6 : contestSpan(arena)) : 0;
     this.camera.scale = ring ? Math.min(this.scale, canvas.clientWidth / (2.3 * ring)) : this.scale;
-    if (main && main.football) this.camera.x = 0;
+    if (main && (main.football || main.royale || (arena && (arena.territory || arena.hill)))) this.camera.x = 0;
     const view = makeView(canvas, this.camera);
-    drawBackground(ctx, view, { originX: main ? (main.two ? 0 : main.startX) : 0 }); // 対決は土俵の中心が 0m
+    drawBackground(ctx, view, { originX: main ? (main.two || main.royale ? 0 : main.startX) : 0 }); // 対決は土俵の中心が 0m
     if (!main) {
       ctx.fillStyle = COLORS.text;
       ctx.font = `${14 * view.dpr}px system-ui, sans-serif`;
@@ -127,6 +129,11 @@ export class Player {
     this.sims.forEach((sim, i) => {
       const c = this.entries[i].oppColor || '#e76624';
       if (sim.built.opp) drawCreature(ctx, view, sim.built.opp, { coreColor: c, boneColor: tint(c) });
+      // バトルロイヤルのほかの選手
+      (sim.built.others || []).forEach((b, k) => {
+        const col = (this.entries[i].royaleColors || [])[k + 1] || '#e76624';
+        drawCreature(ctx, view, b, { coreColor: col, boneColor: tint(col) });
+      });
     });
     for (let i = this.sims.length - 1; i >= 0; i--) {
       const e = this.entries[i];
@@ -144,7 +151,7 @@ export class Player {
     for (let i = 0; i < this.sims.length; i++) {
       const s = this.sims[i];
       const e = this.entries[i];
-      const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? duelText(s, e) : '', s.football ? footballText(s, e) : '', s.race && s.tracker.finishAt >= 0 ? `ゴール ${(s.tracker.finishAt * PHYSICS.dt).toFixed(2)}秒` : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
+      const flags = [s.exploded ? '爆発' : '', s.coreTouched ? 'コア接地' : '', s.tracker.fellAt >= 0 ? '箱を落とした' : '', s.fell ? '落下' : '', s.duel ? duelText(s, e) : '', s.football ? footballText(s, e) : '', s.contest ? contestText(s, PHYSICS.dt, e) : '', s.royale ? royaleText(s) : '', s.race && s.tracker.finishAt >= 0 ? `ゴール ${(s.tracker.finishAt * PHYSICS.dt).toFixed(2)}秒` : '', s.dropped ? '荷物を落とした' : '', s.tracker.goalAt >= 0 ? 'ゴール' : ''].filter(Boolean).join('・');
       ctx.fillStyle = e.color || COLORS.core;
       ctx.fillRect(8 * view.dpr, y + 3 * view.dpr, 10 * view.dpr, 10 * view.dpr);
       ctx.fillStyle = '#efefef';

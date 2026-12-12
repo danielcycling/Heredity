@@ -2,6 +2,8 @@
 // 体の形や動き方には口を出さず、重心(COM)や置いた物の動きだけで決める。
 // arena: true の目標は地形や物を置く（src/arena.js）。unit は表示用。
 
+import { CONTESTS, CONTEST_KEYS, isContest, contestState, contestUpdate, contestScore } from './contest.js';
+
 export const OBJECTIVES = {
   distance: {
     group: 'body',
@@ -240,8 +242,34 @@ OBJECTIVES.race = {
   help: 'スタートから決まった距離（2D 15m・3D 5m）先のゴールまで走る。重心がゴールの線を越えた時刻で競う。',
 };
 
+// 綱引き・キング・オブ・ザ・ヒル・陣取り（src/contest.js）
+for (const k of CONTEST_KEYS) {
+  OBJECTIVES[k] = { group: 'versus', label: CONTESTS[k].label, short: '得点', unit: '点', arena: true, help: CONTESTS[k].help };
+}
+
+// 障害物レース（2 体同時。④ 対戦だけで使う）。同じ世界で同じコースを走り、ぶつかり合う
+OBJECTIVES.crace = {
+  group: 'versus',
+  label: '障害物レース（2 体同時）',
+  short: '距離',
+  versusOnly: true,
+  arena: true,
+  help: 'レースと同じコースを、2 体が同じ世界で同時に走る（ぶつかり合う）。重心が自分のスタートから決まった距離を越えた時刻で競う。',
+};
+
+// バトルロイヤル（3〜4 体。④ 対戦だけで使う。src/royale.js）
+OBJECTIVES.royale = {
+  group: 'versus',
+  label: 'バトルロイヤル',
+  short: '順位の点',
+  unit: '点',
+  versusOnly: true,
+  arena: true,
+  help: '3〜4 体が 1 つの土俵で同時に戦う。土俵の外へ出るか、コアが地面に着いたら脱落。最後まで残った方が上の順位。',
+};
+
 /** 2 体で戦う目標（相手の一覧 opponents を使う） */
-export const VERSUS = ['duel', 'football'];
+export const VERSUS = ['duel', 'football', ...CONTEST_KEYS];
 
 /** サッカーの得点の表示（例「2 − 1」）。entry.footballText で名前を付けられる */
 export function footballText(sim, entry = {}) {
@@ -324,10 +352,12 @@ export class ScoreTracker {
     this.maxRise = 0;
     this.sumRise = 0;
     this.last = this.start;
+    this.contest = isContest(this.objective) ? contestState() : null; // 綱引き・ヒル・陣取り
   }
 
   update(com, env) {
     this.steps++;
+    if (this.contest && env) contestUpdate(this.contest, this.objective, env.contest, this.arena, this.steps);
     // 幅跳び：体が地面から離れた位置から、次に着いた位置まで（2 ステップ以上宙にいたときだけ）
     if (env && env.air !== undefined) {
       if (env.air) {
@@ -474,9 +504,14 @@ export class ScoreTracker {
         const v = 10 + 10 * Math.max(0, 1 - this.duelAt / Math.max(1, this.totalSteps)) + this.duelFlyScore;
         return this.duelResult === 'win' ? v : -v;
       }
+      case 'tug':
+      case 'hill':
+      case 'territory':
+        return contestScore(this.contest, this.objective, this.totalSteps);
       case 'football':
         return 10 * (this.goals.a - this.goals.b) + 5 * this.ballMean;
       case 'race':
+      case 'crace':
         // ゴールしたら ゴールの距離 ×（1 ＋ 残り時間の割合）。早いほど高い。ゴールしなければ進んだ距離
         if (this.finishAt >= 0) return this.arena.finish * (2 - this.finishAt / Math.max(1, this.totalSteps));
         return p.x - s.x;

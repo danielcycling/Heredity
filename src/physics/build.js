@@ -1,6 +1,8 @@
 // 体の JSON → Planck.js のワールドを組み立てる。
 
-import { World, Vec2, Box, Circle, Edge, RevoluteJoint } from '../../vendor/planck.mjs';
+import { World, Vec2, Box, Circle, Edge, RevoluteJoint, RopeJoint } from '../../vendor/planck.mjs';
+import { contestArena } from '../contest.js';
+import { royaleLayout } from '../royale.js';
 import { arenaFor, swingAngle, measure, coreInfo, duelArena, footballArena, mergeSizes, RACE_COURSES } from '../arena.js';
 import { envOf } from '../environments.js';
 import { SCALE, PHYSICS } from '../config.js';
@@ -189,6 +191,27 @@ export function buildRace(creature, strength, envKey, course, distance, other = 
 }
 
 /**
+ * 障害物レース（2 体同時）：同じコースを同じ世界で走る（ぶつかり合う）。
+ * 2D は同じ線の上なので、A が前、B はその後ろから始める（試合では入れ替えてもう 1 本）。
+ * ゴールはそれぞれのスタート（重心）から distance 先。A の build に opp を付けて返す
+ */
+export function buildContactRace(creature, strength, envKey, course, distance, opp = {}, spacing = 1) {
+  const other = opp.creature || creature;
+  const sa = spawnSize(creature);
+  const size = mergeSizes(sa, spawnSize(other));
+  const c = RACE_COURSES[course] || RACE_COURSES.flat;
+  const gap = Math.max(0.1, 0.2 * size.length) * spacing;
+  const a = buildWorld(creature, strength, c.objective, envKey, { courseSize: size, group: -1 });
+  a.opp = buildWorld(other, opp.strength ?? strength, null, envKey, {
+    world: a.world, ground: a.ground, group: -2, place: (sb) => sa.back - gap - sb.front,
+  });
+  a.groundBodies.forEach((b) => a.opp.groundBodies.add(b));
+  const base = a.arena || { terrain: [], fixtures: [], props: [] };
+  a.arena = { ...base, finish: distance, allowCoreTouch: true, markers: [...(base.markers || []), { x: distance }] };
+  return a;
+}
+
+/**
  * サッカー：中央にボール、A（左、右向き）と左右反転した B（右、左向き）がボールをはさんで向かい合う。
  * 両端にゴール（x=±F）。A は右のゴールを、B は左のゴールを狙う。A の build に opp を付けて返す
  */
@@ -209,6 +232,57 @@ export function buildFootball(creature, strength = 1, envKey = null, opp = {}, s
   });
   a.initial = snapshot([...a.bones, ...a.opp.bones, ...a.props].map((x) => x.body));
   return a;
+}
+
+/**
+ * 綱引き・キング・オブ・ザ・ヒル・陣取り（src/contest.js）。A は -x 側、B は +x 側。
+ * 綱引きは背中合わせ（A を左右反転して -x 向き、B はそのまま +x 向き）で、コアどうしを綱でつなぐ。
+ * ほかは押し出し相撲と同じく向かい合う。A の build に opp を付けて返す
+ */
+export function buildContest(mode, creature, strength = 1, envKey = null, opp = {}, spacing = 1) {
+  const other = opp.creature || creature;
+  const L = Math.max(bodyLength(creature), bodyLength(other));
+  const arena = contestArena(mode, L, Math.max(bodyHeight(creature), bodyHeight(other)), '2d');
+  const gap = arena.gap * (mode === 'tug' ? spacing : 1) + (mode === 'tug' ? 0 : (spacing - 1) * 0.15 * L);
+  const tug = mode === 'tug';
+  const a = buildWorld(tug ? mirror(creature) : creature, strength, mode, envKey, {
+    group: -1, arena, sign: tug ? -1 : 1, place: (size) => -(size.front + gap),
+  });
+  a.opp = buildWorld(tug ? other : mirror(other), opp.strength ?? strength, null, envKey, {
+    world: a.world, ground: a.ground, group: -2, sign: tug ? 1 : -1, place: (size) => -size.back + gap,
+  });
+  if (tug) {
+    const pa = a.core.getWorldCenter();
+    const pb = a.opp.core.getWorldCenter();
+    a.rope = a.world.createJoint(new RopeJoint({ collideConnected: true, maxLength: Vec2.distance(pa, pb), localAnchorA: a.core.getLocalCenter(), localAnchorB: a.opp.core.getLocalCenter() }, a.core, a.opp.core));
+  }
+  return a;
+}
+
+/**
+ * バトルロイヤル（src/royale.js）：list = [{ creature, strength }]（選手の順）を、slots[i] の立ち位置に置く。
+ * 1 人目の build に others（2 人目から）と all（全員）を付けて返す
+ */
+export function buildRoyale(list, envKey, slots) {
+  const n = list.length;
+  const L = Math.max(...list.map((f) => bodyLength(f.creature)));
+  const bySlot = new Array(n);
+  slots.forEach((sl, i) => { bySlot[sl] = bodyLength(list[i].creature); });
+  const { ring, slots: places } = royaleLayout(bySlot, '2d');
+  const arena = { ...duelArena(L, '2d'), ring, rings: [{ r: ring }], markers: [{ x: -ring }, { x: ring }] };
+  let first = null;
+  const all = list.map((f, i) => {
+    const sl = places[slots[i]];
+    const opts = { group: -(i + 1), sign: sl.mirror ? -1 : 1, place: (size) => sl.x - (size.front + size.back) / 2 };
+    if (first) Object.assign(opts, { world: first.world, ground: first.ground });
+    else opts.arena = arena;
+    const b = buildWorld(sl.mirror ? mirror(f.creature) : f.creature, f.strength ?? 1, first ? null : 'royale', envKey, opts);
+    if (!first) first = b;
+    return b;
+  });
+  first.others = all.slice(1);
+  first.all = all;
+  return first;
 }
 
 /** 左右反転した体（関節の可動域も反転） */

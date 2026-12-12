@@ -91,6 +91,7 @@ export function footballArena(L, H, dim) {
 export const RACE_COURSES = {
   flat: { label: '平地', objective: null },
   slope: { label: '坂', objective: 'slope' },
+  tilt: { label: '揺れる床', objective: 'tilt' },
   bumpy: { label: 'でこぼこ道', objective: 'bumpy' },
   hurdles: { label: 'ハードル', objective: 'hurdles' },
   stairs: { label: '階段', objective: 'stairs' },
@@ -115,7 +116,7 @@ const DEPTH = 40; // 3D の地形の奥行き
 const block = (x0, x1, top, extra = {}) => ({ x: (x0 + x1) / 2, y: top / 2, w: x1 - x0, h: top, d: DEPTH, ...extra });
 
 /** 折れ線（坂）を、下に厚みのある板の並びにする */
-function ramp(points, thick) {
+export function ramp(points, thick) {
   const out = [];
   for (let i = 1; i < points.length; i++) {
     const [a, b] = [points[i - 1], points[i]];

@@ -11,6 +11,8 @@ import { nodeMap, boneLength3d } from './creature3d.js';
 import { ScoreTracker, DUEL_FOLLOW, VERSUS } from '../objectives.js';
 import { arenaFor, swingAngle, measure, segmentDistance, coreInfo, duelArena, footballArena, mergeSizes, RACE_COURSES, RACE_DISTANCE } from '../arena.js';
 import { envOf } from '../environments.js';
+import { contestArena, isContest, contestDecided, contestResult } from '../contest.js';
+import { royaleLayout, royaleState, royaleUpdate, royaleRanks, royalePoints } from '../royale.js';
 
 export { RAPIER };
 
@@ -93,6 +95,94 @@ export function buildDuel3d(creature, strength = 1, envKey = null, opp = {}, spa
   return a;
 }
 
+/**
+ * 綱引き・キング・オブ・ザ・ヒル・陣取り（src/contest.js）。A は -x 側、B は +x 側。
+ * 綱引きは背中合わせ（A を 180° 回して -x 向き、B はそのまま +x 向き）で、コアどうしを綱でつなぐ。
+ * ほかは押し出し相撲と同じく向かい合う。A の build に opp を付けて返す
+ */
+export function buildContest3d(mode, creature, strength = 1, envKey = null, opp = {}, spacing = 1) {
+  const other = opp.creature || creature;
+  const L = Math.max(bodyLength3d(creature), bodyLength3d(other));
+  const arena = contestArena(mode, L, Math.max(bodyHeight3d(creature), bodyHeight3d(other)), '3d');
+  const tug = mode === 'tug';
+  const gap = arena.gap * (tug ? spacing : 1) + (tug ? 0 : (spacing - 1) * 0.15 * L);
+  const flipSign = (j) => (flips(j) ? -1 : 1);
+  const a = buildWorld3d(tug ? turn(creature) : creature, strength, mode, envKey, {
+    groups: GROUP_DUEL_A, arena, sign: tug ? flipSign : undefined, place: (size) => -(size.front + gap),
+  });
+  a.opp = buildWorld3d(tug ? other : turn(other), opp.strength ?? strength, null, envKey, {
+    world: a.world, ground: a.ground, groups: GROUP_DUEL_B, sign: tug ? undefined : flipSign, place: (size) => -size.back + gap,
+  });
+  if (tug) {
+    const ca = a.core;
+    const cb = a.opp.core;
+    const pa = boneTransform(ca).pos;
+    const pb = boneTransform(cb).pos;
+    const len = Math.hypot(pb.x - pa.x, pb.y - pa.y, pb.z - pa.z);
+    a.rope = { a: ca, b: cb };
+    const joint = a.world.createImpulseJoint(RAPIER.JointData.rope(len, ca.localPos, cb.localPos), ca.body, cb.body, true);
+    joint.setContactsEnabled(true);
+  }
+  return a;
+}
+
+/**
+ * y 軸まわりに 90° × k 回した体（上から見て時計回り。k=1 で +x 向きが -z 向きになる）。
+ * 軸が逆向きになった関節は、可動域を反転して _neg を付ける（動かす向きも逆にするため）
+ */
+function rotY(c, k) {
+  k = ((k % 4) + 4) % 4;
+  const r = (x, z) => {
+    let p = [x, z];
+    for (let i = 0; i < k; i++) p = [p[1], -p[0]];
+    return p;
+  };
+  return {
+    ...c,
+    nodes: c.nodes.map((n) => {
+      const [x, z] = r(n.x, n.z);
+      return { ...n, x, z };
+    }),
+    joints: c.joints.map((j) => {
+      if (j.axis === 'y') return j;
+      const [x, z] = r(j.axis === 'x' ? 1 : 0, j.axis === 'z' ? 1 : 0);
+      const axis = Math.abs(x) > 0.5 ? 'x' : 'z';
+      const neg = (axis === 'x' ? x : z) < 0;
+      return neg ? { ...j, axis, lower: -j.upper, upper: -j.lower, _neg: true } : { ...j, axis };
+    }),
+  };
+}
+
+/**
+ * バトルロイヤル（src/royale.js）：list = [{ creature, strength }]（選手の順）を、slots[i] の立ち位置に置く。
+ * 1 人目の build に others（2 人目から）と all（全員）を付けて返す。体どうしはみなぶつかる
+ */
+export function buildRoyale3d(list, envKey, slots) {
+  const n = list.length;
+  const { ring, slots: places } = royaleLayout(list.map((f) => bodyLength3d(f.creature)), '3d');
+  const arena = { ...duelArena(Math.max(...list.map((f) => bodyLength3d(f.creature))), '3d'), ring, rings: [{ r: ring }] };
+  const bits = list.map((_, i) => 0x0002 << i);
+  const allBits = bits.reduce((a, b) => a | b, 0);
+  let first = null;
+  const all = list.map((f, i) => {
+    const sl = places[slots[i]];
+    const opts = {
+      groups: (bits[i] << 16) | 0x0001 | (allBits & ~bits[i]),
+      sign: (j) => (j._neg ? -1 : 1),
+      place: () => sl.x,
+      placeZ: () => sl.z,
+    };
+    if (first) Object.assign(opts, { world: first.world, ground: first.ground });
+    else opts.arena = arena;
+    const b = buildWorld3d(rotY(f.creature, sl.k), f.strength ?? 1, first ? null : 'royale', envKey, opts);
+    if (!first) first = b;
+    return b;
+  });
+  first.others = all.slice(1);
+  first.all = all;
+  return first;
+}
+
 // y 軸まわりに 180° 回した体。x・z 軸の関節は回転の向きが逆になるので、可動域と動かす向きも反転する
 const flips = (j) => j.axis !== 'y';
 function turn(c) {
@@ -122,6 +212,26 @@ export function buildRace3d(creature, strength, envKey, course, distance, other 
   const a = buildWorld3d(creature, strength, c.objective, envKey, { courseSize: size });
   const base = a.arena || { terrain: [], fixtures: [], props: [] };
   a.arena = { ...base, finish: distance, markers: [...(base.markers || []), { x: distance }] };
+  return a;
+}
+
+/**
+ * 障害物レース（2 体同時）：同じコースを同じ世界で、横に並んで走る（ぶつかり合う）。A は -z 側、B は +z 側
+ * （試合では入れ替えてもう 1 本）。ゴールはそれぞれのスタート（重心）から distance 先。A の build に opp を付けて返す
+ */
+export function buildContactRace3d(creature, strength, envKey, course, distance, opp = {}, spacing = 1) {
+  const other = opp.creature || creature;
+  const size = mergeSizes(spawnSize3d(creature), spawnSize3d(other));
+  const c = RACE_COURSES[course] || RACE_COURSES.flat;
+  const gap = Math.max(0.03, 0.15 * size.width) * spacing;
+  const a = buildWorld3d(creature, strength, c.objective, envKey, {
+    courseSize: size, groups: GROUP_DUEL_A, placeZ: (s) => -(s.width / 2 + gap / 2),
+  });
+  a.opp = buildWorld3d(other, opp.strength ?? strength, null, envKey, {
+    world: a.world, ground: a.ground, groups: GROUP_DUEL_B, placeZ: (s) => s.width / 2 + gap / 2,
+  });
+  const base = a.arena || { terrain: [], fixtures: [], props: [] };
+  a.arena = { ...base, finish: distance, allowCoreTouch: true, markers: [...(base.markers || []), { x: distance }] };
   return a;
 }
 
@@ -222,6 +332,7 @@ export function buildWorld3d(creature, strength = 1, objective = null, envKey = 
   const arena = opts.arena !== undefined ? opts.arena : arenaFor(objective, opts.courseSize ? { ...opts.courseSize, core: size.core } : size, '3d');
   if (arena && arena.base) off.y += arena.base;
   if (opts.place) off.x += opts.place(size);
+  if (opts.placeZ) off.z += opts.placeZ(size);
 
   // 骨ごとの形
   const shapes = creature.bones.map((b) => {
@@ -448,10 +559,18 @@ export class Simulation3D {
     this.duel = o.objective === 'duel';
     this.football = o.objective === 'football';
     this.race = o.objective === 'race';
-    this.two = this.duel || this.football; // 2 体が同じ世界にいる
+    this.contest = isContest(o.objective); // 綱引き・キング・オブ・ザ・ヒル・陣取り
+    this.crace = o.objective === 'crace'; // 障害物レース（2 体同時）
+    this.royale = o.objective === 'royale'; // バトルロイヤル（options.royale の全員が同じ土俵に）
+    // 一覧がなければ、自分を 3 体（同じ遺伝子）
+    if (this.royale && !o.royale) o.royale = [0, 1, 2].map(() => ({ creature, genome, strength: o.strength }));
+    this.two = this.duel || this.football || this.contest || this.crace; // 2 体が同じ世界にいる
     const opp = { creature: o.oppCreature, strength: o.oppStrength };
     if (this.duel) this.built = buildDuel3d(creature, o.strength, o.env, opp, o.spacing || 1);
     else if (this.football) this.built = buildFootball3d(creature, o.strength, o.env, opp, o.spacing || 1);
+    else if (this.royale) this.built = buildRoyale3d(o.royale, o.env, o.slots || o.royale.map((_, i) => i));
+    else if (this.crace) this.built = buildContactRace3d(creature, o.strength, o.env, o.course, o.raceDistance || RACE_DISTANCE['3d'], opp, o.spacing || 1);
+    else if (this.contest) this.built = buildContest3d(o.objective, creature, o.strength, o.env, opp, o.spacing || 1);
     else if (this.race) this.built = buildRace3d(creature, o.strength, o.env, o.course, o.raceDistance || RACE_DISTANCE['3d'], o.raceWith || null);
     else this.built = buildWorld3d(creature, o.strength, o.objective, o.env);
     this.kickoffStep = 0; // サッカー：最後に始めた（得点のあと戻した）ステップ。遺伝子の時計はここから
@@ -472,6 +591,17 @@ export class Simulation3D {
       }
       this.oppGenes = om.map((_, i) => opp.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
     }
+    if (this.royale) {
+      this.otherGenes = this.built.others.map((b, k) => {
+        const g = o.royale[k + 1].genome;
+        if (g.length !== b.motors.length * GENES_PER_JOINT) {
+          this.dispose();
+          throw new Error('相手の遺伝子の長さが合いません');
+        }
+        return b.motors.map((_, i) => g.slice(i * GENES_PER_JOINT, (i + 1) * GENES_PER_JOINT));
+      });
+      this.royaleState = royaleState(o.royale.length);
+    }
     this.stepCount = 0;
     this.work = 0; // モーターの仕事の累計（省エネ歩行で使う）
     this.trackWork = this.options.objective === 'efficient';
@@ -481,6 +611,8 @@ export class Simulation3D {
     const mass = this.built.bodyList.reduce((m, b) => m + b.mass(), 0);
     this.eref = mass * Math.abs(P.gravity) * Math.max(0.1, start.y - ((this.built.arena && this.built.arena.base) || 0));
     this.tracker = new ScoreTracker(this.options.objective, start, this.totalSteps, this.built.arena);
+    // 障害物レース（2 体同時）：相手のゴールも数える
+    if (this.crace) this.oppTracker = new ScoreTracker('crace', this.centerOfMass(this.built.opp.bodyList), this.totalSteps, this.built.arena);
     this.done = false;
     this.coreTouched = false;
     this.fell = false;
@@ -492,6 +624,8 @@ export class Simulation3D {
 
   /** 目標に沿った今の得点（ペナルティ前） */
   get score() {
+    // バトルロイヤルは順位の点（自分より下の順位の人数）
+    if (this.royale) return royalePoints(royaleRanks(this.royaleState, this.built.arena.ring))[0];
     return this.tracker.score;
   }
 
@@ -532,6 +666,12 @@ export class Simulation3D {
         m.joint.configureMotorPosition(m.mid + m.sign * A * m.half * Math.sin((2 * Math.PI * t) / T + phi), m.stiffness, m.damping);
       });
     }
+    if (this.royale) {
+      this.built.others.forEach((b, k) => b.motors.forEach((m, i) => {
+        const [A, T, phi] = this.otherGenes[k][i];
+        m.joint.configureMotorPosition(m.mid + m.sign * A * m.half * Math.sin((2 * Math.PI * t) / T + phi), m.stiffness, m.damping);
+      }));
+    }
     this.applyMedium();
     // 揺れる床：このステップの終わりの傾きを指示する
     const t1 = (this.stepCount + 1) * P.dt;
@@ -556,6 +696,32 @@ export class Simulation3D {
       && (this.tracker.duelResult === 'draw' || this.tracker.steps - this.tracker.duelAt >= Math.round(DUEL_FOLLOW / P.dt))) {
       this.finish();
       return false;
+    }
+    // 綱引き：勝負がついたら終わり
+    if (this.contest && contestDecided(this.tracker.contest, this.tracker.objective)) {
+      this.finish();
+      return false;
+    }
+    // バトルロイヤル：残りが 1 体以下になったら終わり
+    if (this.royale) {
+      const bodies = this.built.all.map((b) => {
+        const c = this.centerOfMass(b.bodyList);
+        return { d: Math.hypot(c.x, c.z), down: this.coreTouchesGround(b) };
+      });
+      if (royaleUpdate(this.royaleState, bodies, this.built.arena.ring, this.stepCount) <= 1) {
+        this.finish();
+        return false;
+      }
+    }
+    // 障害物レース（2 体同時）：どちらかがゴールしたら終わり
+    if (this.crace) {
+      const oc = this.centerOfMass(this.built.opp.bodyList);
+      this.oppDistance = oc.x - this.oppTracker.start.x;
+      this.oppTracker.update(oc, null);
+      if (this.tracker.finishAt >= 0 || this.oppTracker.finishAt >= 0) {
+        this.finish();
+        return false;
+      }
     }
     // レース：ゴールしたら終わり
     if (this.race && this.tracker.finishAt >= 0) {
@@ -642,6 +808,7 @@ export class Simulation3D {
     };
     for (const body of this.built.bodyList) push(body);
     if (this.two) for (const body of this.built.opp.bodyList) push(body);
+    if (this.royale) for (const b of this.built.others) for (const body of b.bodyList) push(body);
     for (const { body } of this.built.props) push(body);
   }
 
@@ -666,6 +833,7 @@ export class Simulation3D {
         b: { d: Math.hypot(b.x, b.z), down: this.coreTouchesGround(this.built.opp) },
       };
     }
+    if (this.contest) base.contest = this.contestEnv();
     if (!props.length) return base;
     if (this.football) base.ball = props[0].body.translation().x;
     const pos = props.map((p) => {
@@ -685,8 +853,23 @@ export class Simulation3D {
     return { ...base, props: pos, reach };
   }
 
+  /** 綱引き・ヒル・陣取りの記録に使う情報（src/contest.js の contestUpdate を参照） */
+  contestEnv() {
+    const { arena, props } = this.built;
+    if (arena.tug) {
+      const pa = boneTransform(this.built.core).pos;
+      const pb = boneTransform(this.built.opp.core).pos;
+      return { mid: (pa.x + pb.x) / 2 };
+    }
+    if (arena.hill) {
+      const at = (c) => ({ r: Math.abs(c.x), on: Math.abs(c.x) < arena.hill.top && c.y > arena.hill.h });
+      return { a: at(this.centerOfMass()), b: at(this.centerOfMass(this.built.opp.bodyList)) };
+    }
+    return { balls: props.map((p) => p.body.translation().x) };
+  }
+
   checkExplosion() {
-    const all = this.two ? [...this.built.bodyList, ...this.built.opp.bodyList] : this.built.bodyList;
+    const all = this.two ? [...this.built.bodyList, ...this.built.opp.bodyList] : this.royale ? this.built.all.flatMap((b) => b.bodyList) : this.built.bodyList;
     let fast = false;
     for (const body of all) {
       const p = body.translation();
@@ -752,7 +935,7 @@ export class Simulation3D {
       this.fitness = 0;
       return;
     }
-    let d = this.tracker.score;
+    let d = this.score;
     if (this.coreTouched && d > 0) d *= this.options.corePenalty;
     this.fitness = d;
   }
@@ -777,10 +960,14 @@ export class Simulation3D {
       duelEdge: this.duel ? this.tracker.duelEdge : undefined,
       duelAt: this.duel ? this.tracker.duelAt : undefined,
       duelFly: this.duel ? this.tracker.duelFly : undefined,
-      finishAt: this.race ? this.tracker.finishAt : undefined,
+      finishAt: this.race || this.crace ? this.tracker.finishAt : undefined,
+      oppFinishAt: this.crace ? this.oppTracker.finishAt : undefined,
+      oppDistance: this.crace ? this.oppDistance || 0 : undefined,
       goals: this.football ? { ...this.tracker.goals } : undefined,
       goalLog: this.football ? this.tracker.goalLog.slice() : undefined,
       ball: this.football ? this.tracker.ballMean : undefined,
+      contest: this.contest ? contestResult(this.tracker.contest) : undefined,
+      royale: this.royale ? { ...this.royaleState, ranks: royaleRanks(this.royaleState, this.built.arena.ring) } : undefined,
     };
   }
 

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boutOutcome, playMatch, playMatches, standings, roundRobinPairs, normalizeFighter, boutJob, JUDGE_MARGIN, raceOutcome } from '../src/match.js';
+import { contestOutcome, contestArena, contestState, contestUpdate, contestScore } from '../src/contest.js';
+import { royaleState, royaleUpdate, royaleRanks, royalePoints, royaleLayout } from '../src/royale.js';
+import { craceOutcome, playRoyale, boutOutcome, playMatch, playMatches, standings, roundRobinPairs, normalizeFighter, boutJob, JUDGE_MARGIN, raceOutcome } from '../src/match.js';
 import { SAMPLES } from '../src/samples.js';
 import { motorJoints, normalize } from '../src/model/creature.js';
 import { evaluate, Simulation } from '../src/physics/simulate.js';
@@ -169,4 +171,104 @@ test('サッカーとレースが実際の物理で最後まで動く（2D）', 
     const rows = standings(f, ms);
     assert.equal(rows.length, 2);
   }
+});
+
+test('綱引き・ヒル・陣取り：1 本の勝ち負けの決め方', () => {
+  const dt = 1 / 60;
+  const r = (contest) => ({ contest });
+  const base = { result: null, at: -1, edge: 0, kingA: 0, kingB: 0, balls: { a: 0, b: 0 }, mid: 0 };
+  assert.deepEqual(contestOutcome('tug', r({ ...base, result: 'win', at: 100 }), dt), { result: 'win', how: 'pull' });
+  assert.deepEqual(contestOutcome('tug', r({ ...base, edge: -0.3 }), dt), { result: 'lose', how: 'judge' });
+  assert.deepEqual(contestOutcome('tug', r({ ...base, edge: 0.01 }), dt), { result: 'draw', how: 'draw' });
+  assert.deepEqual(contestOutcome('hill', r({ ...base, kingA: 120, kingB: 30 }), dt), { result: 'win', how: 'king' });
+  // 王様の時間の差が小さいときは近さで判定
+  assert.deepEqual(contestOutcome('hill', r({ ...base, kingA: 10, kingB: 5, edge: -0.2 }), dt), { result: 'lose', how: 'judge' });
+  assert.deepEqual(contestOutcome('territory', r({ ...base, balls: { a: 2, b: 0 } }), dt), { result: 'win', how: 'balls' });
+  assert.deepEqual(contestOutcome('territory', r({ ...base, balls: { a: 1, b: 1 }, edge: 0.2 }), dt), { result: 'win', how: 'judge' });
+  assert.deepEqual(contestOutcome('territory', { exploded: true, contest: base }, dt), { result: 'draw', how: 'draw' });
+});
+
+test('綱引き・ヒル・陣取り：記録と点数', () => {
+  const tug = contestArena('tug', 1, 0.6, '2d');
+  const st = contestState();
+  contestUpdate(st, 'tug', { mid: -0.2 }, tug, 1);
+  assert.equal(st.result, null);
+  assert.ok(contestScore(st, 'tug', 600) > 0);
+  contestUpdate(st, 'tug', { mid: -tug.tug.D }, tug, 2);
+  assert.equal(st.result, 'win');
+  assert.ok(contestScore(st, 'tug', 600) > 19);
+  const hill = contestArena('hill', 1, 0.6, '2d');
+  const sh = contestState();
+  for (let i = 1; i <= 10; i++) contestUpdate(sh, 'hill', { a: { r: 0.1, on: true }, b: { r: 0.05, on: i > 5 } }, hill, i);
+  assert.equal(sh.kingA, 5);
+  assert.equal(sh.kingB, 5);
+  const ter = contestArena('territory', 1, 0.6, '2d');
+  assert.equal(ter.props.length, 2);
+  assert.ok(ter.props[0].x < 0 && ter.props[1].x > 0);
+  const tt = contestState();
+  contestUpdate(tt, 'territory', { balls: [0.3, 0.5] }, ter, 1);
+  assert.deepEqual(tt.balls, { a: 2, b: 0 });
+  assert.ok(contestScore(tt, 'territory', 10) > 10);
+});
+
+test('綱引き・ヒル・陣取りが実際の物理で最後まで動く（2D・3D）', async () => {
+  const f = [fighter(SAMPLES[0], 1, 'x'), fighter(SAMPLES[1], 2, 'y')];
+  const f3 = [SAMPLES3D[0], SAMPLES3D[1]].map((c, k) => ({ name: c.name + k, creature: c, genome: randomGenome(mj3(c).length, new Rng(5 + k)), strength: 1 }));
+  const run3 = async (jobs) => jobs.map((j) => evaluate3dSync(j.creature, j.genome, j.options));
+  for (const mode of ['tug', 'hill', 'territory']) {
+    const ms = await playMatches(f, [[0, 1]], { mode, duration: 3 }, runSync2d);
+    assert.ok(ms[0].result.bouts.length >= 2, mode);
+    assert.ok(ms[0].result.bouts.every((b) => b.contest), mode);
+    const m3 = await playMatches(f3, [[0, 1]], { mode, duration: 2 }, run3);
+    assert.ok(m3[0].result.bouts.length >= 2, mode);
+  }
+  // 綱引きは背中合わせで、綱でつながっている
+  const sim = new Simulation(SAMPLES[0], f[0].genome, { objective: 'tug', duration: 1, opponent: f[0].genome });
+  assert.ok(sim.built.rope);
+  assert.ok(sim.centerOfMass().x < 0 && sim.centerOfMass(sim.built.opp.bones).x > 0);
+});
+
+test('障害物レース（2 体同時）：同じ世界で走り、先にゴールした方の勝ち', async () => {
+  assert.deepEqual(craceOutcome({ finishAt: 100, oppFinishAt: -1, distance: 15, oppDistance: 9, steps: 100 }), { result: 'win', how: 'finish' });
+  assert.deepEqual(craceOutcome({ finishAt: -1, oppFinishAt: -1, distance: 3, oppDistance: 5, steps: 600 }), { result: 'lose', how: 'judge' });
+  assert.deepEqual(craceOutcome({ finishAt: -1, oppFinishAt: -1, distance: 3, oppDistance: 3, steps: 600 }), { result: 'draw', how: 'draw' });
+  const f = [fighter(SAMPLES[0], 1, 'x'), fighter(SAMPLES[1], 2, 'y')];
+  const ms = await playMatches(f, [[0, 1]], { mode: 'crace', duration: 3, course: 'hurdles' }, runSync2d);
+  const bt = ms[0].result.bouts;
+  assert.ok(bt.length >= 2);
+  assert.ok(bt.every((b) => b.race && b.course === 'hurdles'));
+  // 2D は A が前、B が後ろ（同じ世界）
+  const sim = new Simulation(SAMPLES[0], f[0].genome, { objective: 'crace', duration: 1, opponent: f[1].genome, oppCreature: SAMPLES[1] });
+  assert.ok(sim.built.opp && sim.built.opp.world === sim.built.world);
+  assert.ok(sim.centerOfMass(sim.built.opp.bones).x < sim.centerOfMass().x);
+  const r3 = evaluate3dSync(SAMPLES3D[0], randomGenome(mj3(SAMPLES3D[0]).length, new Rng(1)), { objective: 'crace', duration: 1, opponent: randomGenome(mj3(SAMPLES3D[0]).length, new Rng(2)) });
+  assert.ok(Number.isFinite(r3.oppDistance));
+});
+
+test('バトルロイヤル：順位（あとまで残った方が上、残った体は中心に近い順）と点', () => {
+  const st = royaleState(4);
+  royaleUpdate(st, [{ d: 0.5 }, { d: 3 }, { d: 0.2 }, { d: 0.1, down: true }], 2, 10);
+  assert.deepEqual(st.out, [-1, 10, -1, 10]);
+  royaleUpdate(st, [{ d: 0.5 }, { d: 3 }, { d: 0.2 }, { d: 0.1 }], 2, 11);
+  const ranks = royaleRanks(st, 2);
+  assert.deepEqual(ranks, [2, 3, 1, 3]);
+  assert.deepEqual(royalePoints(ranks), [2, 0, 3, 0]);
+  const two = royaleLayout([1, 1, 1], '2d');
+  assert.equal(two.slots.length, 3);
+  assert.ok(!two.slots[0].mirror && two.slots[2].mirror);
+  assert.equal(royaleLayout([0.5, 0.5, 0.5, 0.5], '3d').slots.length, 4);
+});
+
+test('バトルロイヤルが実際の物理で最後まで動く（2D・3D）、立ち位置をずらして人数ぶん戦う', async () => {
+  const f = [0, 1, 2].map((k) => fighter(SAMPLES[k % 2], 10 + k, `p${k}`));
+  const res = await playRoyale(f, { duration: 2 }, runSync2d);
+  assert.equal(res.rounds.length, 3);
+  assert.deepEqual(res.rounds[1].slots, [1, 2, 0]);
+  assert.equal(res.rows.reduce((s, r) => s + r.points, 0) <= 3 * 3, true);
+  await assert.rejects(playRoyale(f.slice(0, 2), { duration: 1 }, runSync2d));
+  const f3 = [0, 1, 2, 3].map((k) => ({ name: `q${k}`, creature: SAMPLES3D[0], genome: randomGenome(mj3(SAMPLES3D[0]).length, new Rng(k)), strength: 1 }));
+  const run3 = async (jobs) => jobs.map((j) => evaluate3dSync(j.creature, j.genome, j.options));
+  const r3 = await playRoyale(f3, { duration: 1 }, run3);
+  assert.equal(r3.rounds.length, 4);
+  assert.ok(r3.rounds.every((rd) => rd.ranks.length === 4 && !rd.exploded));
 });

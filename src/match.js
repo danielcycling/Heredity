@@ -17,17 +17,36 @@
 //   - 同点なら延長（間合いを広げ、時間 1.5 倍、先に 1 点取った方の勝ち）
 //   - 延長も 0−0 なら判定：全部の時間を通したボールの平均の位置（相手の陣地にあったほど良い。
 //     ゴールの線で ±1）の差で決める。差が BALL_MARGIN 未満なら引き分け
+//  綱引き（tug）・キング・オブ・ザ・ヒル（hill）・陣取り（territory）（決め方は src/contest.js）
+//   - 押し出し相撲と同じく 2 本勝負（2 本目は左右を入れ替える）、勝った本数が同じなら延長の 3 本目
+//   - 綱引き：綱の真ん中を線まで引き込めば勝ち。時間切れは綱の真ん中の位置で判定
+//   - ヒル：王様（台の上で相手より真ん中に近い）の時間が長い方の勝ち。差が HILL_MARGIN 秒未満なら真ん中への近さで判定
+//   - 陣取り：終わったとき相手の陣地にあるボールが多い方の勝ち。同じならボールの平均の位置で判定
+//  障害物レース・2 体同時（crace）
+//   - レースと同じコースを同じ世界で走る（ぶつかり合う）。2D は A が前・B が後ろ、3D は横に並ぶ
+//   - ゴールはそれぞれのスタートから同じ距離。先にゴールした方の勝ち。どちらもゴールしなければ進んだ距離で判定
+//   - 2 本勝負（2 本目は前後・左右を入れ替える）、勝った本数が同じなら延長の 3 本目（間を広げる）
+//  バトルロイヤル（royale。src/royale.js）
+//   - 3〜4 人が 1 つの土俵で同時に戦う。出場した人数と同じ回数、立ち位置を 1 つずつずらして戦う
+//   - 1 回ごとの順位の点（自分より下の順位の人数）の合計で順位を決める。同点なら 1 位の回数 → 名前
 //  レース（race）
 //   - 2 体が別々に同じコースを走る（ぶつからない）。重心が先にゴールの線を越えた方の勝ち。同時なら引き分け
 //   - どちらもゴールしなければ、進んだ距離で判定（差が JUDGE_MARGIN 未満の割合なら引き分け）
 //   - 転倒（コアが地面に着く）や物理の破綻はそこで止まる。1 試合 1 本
 
 import { GENES_PER_JOINT, PHYSICS, STRENGTH_RANGE } from './config.js';
+import { CONTESTS, CONTEST_KEYS, isContest, contestOutcome } from './contest.js';
+import { ROYALE_MIN, ROYALE_MAX, ROYALE_DURATION, royalePoints } from './royale.js';
 
 export const MODES = {
   duel: { label: '押し出し相撲', duration: 10 },
   football: { label: 'サッカー', duration: 20 },
   race: { label: 'レース', duration: 30 },
+  crace: { label: '障害物レース（2 体同時）', duration: 30 },
+  tug: { label: CONTESTS.tug.label, duration: CONTESTS.tug.duration },
+  hill: { label: CONTESTS.hill.label, duration: CONTESTS.hill.duration },
+  territory: { label: CONTESTS.territory.label, duration: CONTESTS.territory.duration },
+  royale: { label: 'バトルロイヤル（3〜4 人）', duration: ROYALE_DURATION },
 };
 export const MODE_KEYS = Object.keys(MODES);
 export const MATCH_DEFAULTS = { duration: 10, env: 'normal', mode: 'duel', course: 'flat' };
@@ -36,7 +55,9 @@ export const JUDGE_MARGIN = 0.02;
 export const EXTRA = { spacing: 2, duration: 1.5 };
 export const POINTS = { win: 3, draw: 1, lose: 0 };
 
-export const HOW_LABEL = { out: '押し出し', down: '転倒', judge: '判定', draw: '引き分け', both: '同時（引き分け）', goal: 'ゴール', finish: 'ゴール' };
+export const HOW_LABEL = { out: '押し出し', down: '転倒', judge: '判定', draw: '引き分け', both: '同時（引き分け）', goal: 'ゴール', finish: 'ゴール', pull: '引き込み', king: '王様の時間', balls: 'ボールの数' };
+/** 押し出し相撲と同じ 2 本勝負で決める種目 */
+const BOUT_MODES = ['duel', ...CONTEST_KEYS];
 
 /** 1 本の結果を「左から見た勝ち負け」と決まり手にする */
 export function boutOutcome(r) {
@@ -50,12 +71,12 @@ export function boutOutcome(r) {
 }
 
 /** 1 本の取組の計算内容。left が左（+x 向き）、right が右 */
-export function boutJob(left, right, { env, duration, spacing = 1 }) {
+export function boutJob(left, right, { env, duration, spacing = 1, mode = 'duel' }) {
   return {
     creature: left.creature,
     genome: left.genome,
     options: {
-      objective: 'duel',
+      objective: mode,
       duration,
       env,
       spacing,
@@ -77,12 +98,15 @@ export async function playMatches(fighters, pairs, options, runBouts, onProgress
   const o = { ...MATCH_DEFAULTS, ...options };
   if (o.mode === 'race') return playRaces(fighters, pairs, o, runBouts, onProgress);
   const football = o.mode === 'football';
+  const contest = isContest(o.mode);
+  const crace = o.mode === 'crace';
   const matches = pairs.map(([i, j]) => ({ i, j, result: { winner: null, wins: { a: 0, b: 0 }, tb: { a: 0, b: 0 }, bouts: [] } }));
   const plan = (m, left, spacing, duration, golden = false) => {
     const [L, R] = left === 'a' ? [fighters[m.i], fighters[m.j]] : [fighters[m.j], fighters[m.i]];
-    const job = football
+    const job = crace ? craceJob(L, R, { env: o.env, duration, spacing, course: o.course })
+      : football
       ? footballJob(L, R, { env: o.env, duration, spacing, goldenGoal: golden })
-      : boutJob(L, R, { env: o.env, duration, spacing });
+      : boutJob(L, R, { env: o.env, duration, spacing, mode: BOUT_MODES.includes(o.mode) ? o.mode : 'duel' });
     return { m, left, spacing, duration, golden, job };
   };
   const total = matches.length * 2;
@@ -106,14 +130,25 @@ export async function playMatches(fighters, pairs, options, runBouts, onProgress
         res.wins.b += goals.b;
         return;
       }
-      const { result, how } = boutOutcome(r);
+      const { result, how } = contest ? contestOutcome(o.mode, r, PHYSICS.dt) : crace ? craceOutcome(r) : boutOutcome(r);
       const winner = result === 'win' ? p.left : result === 'lose' ? right : null;
       if (winner) res.wins[winner]++;
-      if (winner && (how === 'out' || how === 'down')) res.tb[winner]++; // 押し出し・転倒で勝った本数
+      if (winner && how !== 'judge') res.tb[winner]++; // 判定でなく勝った本数（押し出し・転倒・引き込みなど）
       // 時間は勝負がついた時点（そのあとの「どこまで飛ぶか」の時間は含めない）
       const at = r.duelAt != null && r.duelAt >= 0 ? r.duelAt : r.steps;
       const fly = winner && how === 'out' ? r.duelFly || 0 : 0; // 相手を土俵の外へ飛ばした距離(m)
-      res.bouts.push({ left: p.left, winner, how, time: at * PHYSICS.dt, fly, spacing: p.spacing, duration: p.duration });
+      const bout = { left: p.left, winner, how, time: (contest ? (r.contest && r.contest.at >= 0 ? r.contest.at : r.steps) : at) * PHYSICS.dt, fly, spacing: p.spacing, duration: p.duration };
+      if (contest && r.contest) bout.contest = { ...r.contest, left: p.left };
+      if (crace) {
+        // 左（A）・右（B）の記録を、青・赤（a・b）に直す
+        const rec = (fin, dist) => ({ finish: fin >= 0 ? fin * PHYSICS.dt : null, dist: r.exploded ? 0 : dist });
+        const A = rec(r.finishAt, r.distance);
+        const B = rec(r.oppFinishAt, r.oppDistance);
+        bout.race = p.left === 'a' ? { a: A, b: B } : { a: B, b: A };
+        bout.time = r.steps * PHYSICS.dt;
+        bout.course = o.course;
+      }
+      res.bouts.push(bout);
     });
     done += plans.length;
     onProgress(done, total + extra);
@@ -153,6 +188,22 @@ export function footballJob(left, right, { env, duration, spacing = 1, goldenGoa
   j.options.objective = 'football';
   if (goldenGoal) j.options.goldenGoal = true;
   return j;
+}
+
+/** 障害物レース（2 体同時）の 1 本。left が A（2D は前、3D は -z 側） */
+export function craceJob(left, right, { env, duration, spacing = 1, course }) {
+  const j = boutJob(left, right, { env, duration, spacing, mode: 'crace' });
+  j.options.course = course || 'flat';
+  return j;
+}
+
+/** 障害物レース（2 体同時）の 1 本の結果を、A から見た勝ち負けにする */
+export function craceOutcome(r) {
+  const { winner, how } = raceOutcome(
+    { finishAt: r.finishAt, distance: r.distance, steps: r.steps, exploded: r.exploded },
+    { finishAt: r.oppFinishAt, distance: r.oppDistance, steps: r.steps, exploded: r.exploded },
+  );
+  return { result: winner === 'a' ? 'win' : winner === 'b' ? 'lose' : 'draw', how: winner ? how : 'draw' };
 }
 
 /** レースの 1 人ぶん（相手の体はコースの大きさを決めるのに使う） */
@@ -203,6 +254,50 @@ async function playRaces(fighters, pairs, o, runBouts, onProgress) {
   });
   onProgress(jobs.length, jobs.length);
   return matches;
+}
+
+/** バトルロイヤルの 1 回。fighters の全員を slots[i] の立ち位置に置く */
+export function royaleJob(fighters, slots, { env, duration }) {
+  const f0 = fighters[0];
+  return {
+    creature: f0.creature,
+    genome: f0.genome,
+    options: { objective: 'royale', duration, env, strength: f0.strength, slots, royale: fighters.map((f) => ({ creature: f.creature, genome: f.genome, strength: f.strength })) },
+  };
+}
+
+/**
+ * バトルロイヤル：人数と同じ回数、立ち位置をずらして戦う。
+ * @returns {{ rounds: [{ slots, ranks, out, how, time, exploded }], rows: [{ idx, name, points, firsts, ranks, rank }] }}
+ */
+export async function playRoyale(fighters, options, runBouts, onProgress = () => {}) {
+  const o = { ...MATCH_DEFAULTS, ...options };
+  const n = fighters.length;
+  if (n < ROYALE_MIN || n > ROYALE_MAX) throw new Error(`バトルロイヤルは ${ROYALE_MIN}〜${ROYALE_MAX} 人です`);
+  const slotsOf = (r) => fighters.map((_, i) => (i + r) % n);
+  const jobs = Array.from({ length: n }, (_, r) => royaleJob(fighters, slotsOf(r), o));
+  const results = await runBouts(jobs);
+  onProgress(n, n);
+  const rounds = results.map((res, r) => {
+    const ry = res.royale;
+    // 物理が破綻した回は全員同じ順位
+    const ranks = res.exploded || !ry ? fighters.map(() => 1) : ry.ranks;
+    return { slots: slotsOf(r), ranks, out: ry ? ry.out.map((x) => (x >= 0 ? x * PHYSICS.dt : null)) : [], how: ry ? ry.how : [], time: res.steps * PHYSICS.dt, exploded: !!res.exploded, duration: o.duration };
+  });
+  const rows = fighters.map((f, idx) => ({ idx, name: f.name, points: 0, firsts: 0, ranks: [] }));
+  for (const rd of rounds) {
+    royalePoints(rd.ranks).forEach((p, i) => { rows[i].points += p; });
+    rd.ranks.forEach((rk, i) => {
+      rows[i].ranks.push(rk);
+      if (rk === 1) rows[i].firsts++;
+    });
+  }
+  rows.sort((x, y) => y.points - x.points || y.firsts - x.firsts || x.name.localeCompare(y.name, 'ja'));
+  rows.forEach((r, k) => {
+    const p = rows[k - 1];
+    r.rank = p && p.points === r.points && p.firsts === r.firsts ? p.rank : k + 1;
+  });
+  return { rounds, rows };
 }
 
 /** 1 対 1 の 1 試合 */
