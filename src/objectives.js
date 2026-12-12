@@ -187,6 +187,9 @@ export const OBJECTIVES = {
   },
 };
 
+/** 対決で勝負がついたあと、相手がどこまで飛ぶかを見る時間(秒) */
+export const DUEL_FOLLOW = 1.5;
+
 // 2 体で対決（同じ体どうし。相手は世代ごとに選ぶ）
 OBJECTIVES.duel = {
   group: 'versus',
@@ -194,7 +197,7 @@ OBJECTIVES.duel = {
   short: '得点',
   unit: '点',
   arena: true,
-  help: '同じ体の 2 体が土俵で向かい合う。相手を土俵（円）の外へ出すか、相手のコアを地面に着けたら勝ち。勝てば 10〜20 点（早いほど高い）、負ければ −10〜−20 点。時間切れなら、相手より中心に近いほど 0〜±5 点。相手は、いつも自分から押してくる練習用の「かかし」（同じ体）と、集団から選んだ 3 体（これまでの最強・前の世代の最強・抽選）。その平均が適応度になる。',
+  help: '同じ体の 2 体が土俵で向かい合う。相手を土俵（円）の外へ出すか、相手のコアを地面に着けたら勝ち。勝てば 10〜20 点（早いほど高い）に、相手を土俵の外へ飛ばした距離の点（土俵の半径 1 つぶんで 10 点、上限なし。勝負がついたあと 1.5 秒の間に一番遠くまで行った位置で測る）を足す。負ければその負の値。時間切れなら、相手より中心に近いほど 0〜±5 点。相手は、いつも自分から押してくる練習用の「かかし」（同じ体）と、集団から選んだ 3 体（これまでの最強・前の世代の最強・抽選）。その平均が適応度になる。',
 };
 
 /** 対決の結果の表示。entry.duelText で言い換えられる（対戦画面では「青の勝ち」など） */
@@ -251,6 +254,7 @@ export class ScoreTracker {
     this.duelResult = null; // 'win' | 'lose' | 'draw'
     this.duelEdge = 0;
     this.duelHow = null; // 'out'（押し出し）| 'down'（転倒）
+    this.duelFar = 0; // 負けた側が土俵の中心から一番遠くまで行った距離（勝負がついたあとも DUEL_FOLLOW 秒測る）
     this.turn = 0; // 向きの変化の合計（rad、符号つき）
     this.heading = null;
     this.vertical = 0; // 重心の上下の移動量の合計
@@ -291,6 +295,11 @@ export class ScoreTracker {
         this.minGoalDist = Math.min(this.minGoalDist, dist);
       }
     }
+    // 勝負がついたあと（追い打ちの時間）：負けた側が土俵の中心から一番遠くまで行った距離
+    if (env && env.duel && this.duelAt >= 0 && this.duelResult !== 'draw') {
+      const loser = this.duelResult === 'win' ? env.duel.b : env.duel.a;
+      this.duelFar = Math.max(this.duelFar, loser.d);
+    }
     if (env && env.duel && this.duelAt < 0) {
       const R = this.arena.ring;
       const { a, b } = env.duel;
@@ -302,6 +311,7 @@ export class ScoreTracker {
         // 決まり手：負けた側が土俵の外に出たか（押し出し）、コアが地面に着いたか（転倒）
         const loser = bLose ? b : a;
         this.duelHow = aLose && bLose ? null : loser.d > R ? 'out' : 'down';
+        this.duelFar = aLose && bLose ? 0 : loser.d;
       }
       // 時間切れのときの判定用：相手より中心に近いほど有利
       this.duelEdge = Math.max(-1, Math.min(1, (b.d - a.d) / R));
@@ -330,6 +340,18 @@ export class ScoreTracker {
   }
 
   /** 今の得点（試行途中でも呼べる） */
+  /** 相手を土俵の外へ飛ばした距離の点（半径 1 つぶんで 10 点） */
+  get duelFlyScore() {
+    const R = this.arena && this.arena.ring;
+    return R ? (10 * Math.max(0, this.duelFar - R)) / R : 0;
+  }
+
+  /** 相手を土俵の外へ飛ばした距離(m) */
+  get duelFly() {
+    const R = this.arena && this.arena.ring;
+    return R ? Math.max(0, this.duelFar - R) : 0;
+  }
+
   get score() {
     const s = this.start;
     const p = this.last;
@@ -363,7 +385,8 @@ export class ScoreTracker {
       }
       case 'duel': {
         if (this.duelAt < 0 || this.duelResult === 'draw') return this.duelAt < 0 ? 5 * this.duelEdge : 0;
-        const v = 10 + 10 * (1 - this.duelAt / Math.max(1, this.totalSteps));
+        // 勝ち：10 + 早さ 0〜10 + 相手を土俵の外へ飛ばした距離（土俵の半径 1 つぶんで 10 点。上限なし）
+        const v = 10 + 10 * Math.max(0, 1 - this.duelAt / Math.max(1, this.totalSteps)) + this.duelFlyScore;
         return this.duelResult === 'win' ? v : -v;
       }
       case 'backward':

@@ -144,3 +144,64 @@ test('2D の左右反転した相手は、同じ遺伝子ならほぼ鏡写し�
   const b = s.centerOfMass(s.built.opp.bones);
   assert.ok(Math.abs(a.x + b.x) < 0.1 && Math.abs(a.y - b.y) < 0.1, `${a.x} ${b.x} ${a.y} ${b.y}`);
 });
+
+test('相手を土俵の外へ遠くまで飛ばすほど高い点（上限なし）', async () => {
+  const { ScoreTracker } = await import('../src/objectives.js');
+  const R = 2;
+  const run = (bPath, aPath = bPath.map(() => 0.5)) => {
+    const t = new ScoreTracker('duel', { x: 0, y: 0 }, 600, { ring: R });
+    bPath.forEach((d, k) => t.update({ x: 0, y: 0 }, { duel: { a: { d: aPath[k], down: false }, b: { d, down: false } } }));
+    return t;
+  };
+  const near = run([1, 2.1, 2.2]);
+  const far = run([1, 2.1, 4, 6, 5]); // 一番遠い 6m で測る
+  assert.equal(near.duelResult, 'win');
+  assert.ok(Math.abs(far.duelFly - 4) < 1e-9);
+  assert.ok(Math.abs(far.score - near.score - 10 * (6 - 2.2) / R) < 1e-9);
+  const huge = run([1, 2.1, 40]);
+  assert.ok(huge.score > 190); // 上限なし
+  // 負けたときは自分が飛ばされた距離ぶん低い
+  const lost = run([0.5, 0.5, 0.5], [1, 3, 8]);
+  assert.equal(lost.duelResult, 'lose');
+  assert.ok(lost.score < -10 - 10 * (8 - 2) / R + 10.01);
+});
+
+test('勝負がついても 1.5 秒は続けて、相手がどこまで飛ぶかを測る（時間切れをこえても）', () => {
+  const n = motorJoints(q).length;
+  const g = still(n);
+  for (const at of [10, 595]) {
+    const s = new Simulation(q, g, { objective: 'duel', duration: 10 });
+    for (let i = 0; i < at; i++) s.step();
+    // 相手を土俵の外へ置き、外向きに投げる
+    for (const { body } of s.built.opp.bones) {
+      const p = body.getPosition();
+      body.setPosition({ x: p.x + s.built.arena.ring + 1, y: p.y });
+      body.setLinearVelocity({ x: 5, y: 2 });
+    }
+    while (s.step());
+    const r = s.result();
+    assert.equal(r.duel, 'win');
+    assert.equal(r.duelHow, 'out');
+    assert.equal(r.steps, r.duelAt + 90);
+    assert.ok(r.duelFly > 1);
+    assert.ok(r.fitness > 10 + (10 * r.duelFly) / s.built.arena.ring - 1e-9);
+  }
+});
+
+test('3D でも勝負がついたあと 1.5 秒続けて飛んだ距離を測る', async () => {
+  await initPhysics();
+  const n = motorJoints3d(q3).length;
+  const s = new Simulation3D(q3, still(n), { objective: 'duel', duration: 3 });
+  s.step();
+  for (const body of s.built.opp.bodyList) {
+    const p = body.translation();
+    body.setTranslation({ x: p.x + s.built.arena.ring + 1, y: p.y, z: p.z }, true);
+    body.setLinvel({ x: 4, y: 2, z: 0 }, true);
+  }
+  while (s.step());
+  const r = s.result();
+  assert.equal(r.duel, 'win');
+  assert.equal(r.steps, r.duelAt + 90);
+  assert.ok(r.duelFly > 1);
+  s.dispose();
+});

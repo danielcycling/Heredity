@@ -8,7 +8,7 @@ import RAPIER from '../../vendor/rapier/rapier.mjs';
 import { PHYSICS3D as P, AXES } from './config3d.js';
 import { GENES_PER_JOINT, SIM_DEFAULTS } from '../config.js';
 import { nodeMap, boneLength3d } from './creature3d.js';
-import { ScoreTracker } from '../objectives.js';
+import { ScoreTracker, DUEL_FOLLOW } from '../objectives.js';
 import { arenaFor, measure, segmentDistance, coreInfo, duelArena } from '../arena.js';
 import { envOf } from '../environments.js';
 
@@ -464,7 +464,9 @@ export class Simulation3D {
     const com = this.centerOfMass();
     this.distance = com.x - this.startX;
     this.tracker.update(com, this.env());
-    if (this.duel && this.tracker.duelAt >= 0) {
+    // 対決：勝負がついても DUEL_FOLLOW 秒は続けて、負けた側がどこまで飛ぶかを測る（引き分けはすぐ終わり）
+    if (this.duel && this.tracker.duelAt >= 0
+      && (this.tracker.duelResult === 'draw' || this.tracker.steps - this.tracker.duelAt >= Math.round(DUEL_FOLLOW / P.dt))) {
       this.finish();
       return false;
     }
@@ -486,7 +488,7 @@ export class Simulation3D {
       this.finish();
       return false;
     }
-    if (this.stepCount >= this.totalSteps) {
+    if (this.stepCount >= this.totalSteps && !(this.duel && this.tracker.duelAt >= 0)) {
       this.finish();
       return false;
     }
@@ -640,6 +642,8 @@ export class Simulation3D {
       duel: this.duel ? this.tracker.duelResult : undefined,
       duelHow: this.duel ? this.tracker.duelHow : undefined,
       duelEdge: this.duel ? this.tracker.duelEdge : undefined,
+      duelAt: this.duel ? this.tracker.duelAt : undefined,
+      duelFly: this.duel ? this.tracker.duelFly : undefined,
     };
   }
 

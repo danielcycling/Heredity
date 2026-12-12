@@ -73,7 +73,10 @@ export async function playMatches(fighters, pairs, options, runBouts, onProgress
       const right = p.left === 'a' ? 'b' : 'a';
       const winner = result === 'win' ? p.left : result === 'lose' ? right : null;
       if (winner) p.m.result.wins[winner]++;
-      p.m.result.bouts.push({ left: p.left, winner, how, time: r.steps * PHYSICS.dt, spacing: p.spacing, duration: p.duration });
+      // 時間は勝負がついた時点（そのあとの「どこまで飛ぶか」の時間は含めない）
+      const at = r.duelAt != null && r.duelAt >= 0 ? r.duelAt : r.steps;
+      const fly = winner && how === 'out' ? r.duelFly || 0 : 0; // 相手を土俵の外へ飛ばした距離(m)
+      p.m.result.bouts.push({ left: p.left, winner, how, time: at * PHYSICS.dt, fly, spacing: p.spacing, duration: p.duration });
     });
     done += plans.length;
     onProgress(done, total + extra);

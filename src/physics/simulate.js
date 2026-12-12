@@ -2,7 +2,7 @@
 
 import { PHYSICS, SIM_DEFAULTS, GENES_PER_JOINT } from '../config.js';
 import { buildWorld, buildDuel } from './build.js';
-import { ScoreTracker } from '../objectives.js';
+import { ScoreTracker, DUEL_FOLLOW } from '../objectives.js';
 import { segmentDistance } from '../arena.js';
 
 /**
@@ -117,7 +117,9 @@ export class Simulation {
     const com = this.centerOfMass();
     this.distance = com.x - this.startX;
     this.tracker.update(com, this.env());
-    if (this.duel && this.tracker.duelAt >= 0) {
+    // 対決：勝負がついても DUEL_FOLLOW 秒は続けて、負けた側がどこまで飛ぶかを測る（引き分けはすぐ終わり）
+    if (this.duel && this.tracker.duelAt >= 0
+      && (this.tracker.duelResult === 'draw' || this.tracker.steps - this.tracker.duelAt >= Math.round(DUEL_FOLLOW / PHYSICS.dt))) {
       this.finish();
       return false;
     }
@@ -139,7 +141,7 @@ export class Simulation {
       this.finish();
       return false;
     }
-    if (this.stepCount >= this.totalSteps) {
+    if (this.stepCount >= this.totalSteps && !(this.duel && this.tracker.duelAt >= 0)) {
       this.finish();
       return false;
     }
@@ -269,6 +271,8 @@ export class Simulation {
       duel: this.duel ? this.tracker.duelResult : undefined,
       duelHow: this.duel ? this.tracker.duelHow : undefined,
       duelEdge: this.duel ? this.tracker.duelEdge : undefined,
+      duelAt: this.duel ? this.tracker.duelAt : undefined,
+      duelFly: this.duel ? this.tracker.duelFly : undefined,
     };
   }
 }

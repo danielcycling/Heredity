@@ -273,7 +273,7 @@ export class VersusScreen {
   renderResults() {
     const { fighters, matches, rows, options } = this.results;
     const name = (i) => esc(fighters[i].name);
-    const howText = (b) => HOW_LABEL[b.how] || '';
+    const howText = (b) => (HOW_LABEL[b.how] || '') + (b.fly >= 0.05 ? `（場外へ ${b.fly.toFixed(1)}m）` : '');
     const boutRows = (m, mi) => m.result.bouts.map((b, bi) => {
       const L = b.left === 'a' ? m.i : m.j;
       const R = b.left === 'a' ? m.j : m.i;
